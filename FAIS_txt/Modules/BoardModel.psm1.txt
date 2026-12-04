@@ -12,6 +12,7 @@
 # Absences: ConvertTo-ClockTime / Resolve-StudentNames / Resolve-PastedStudents / New-StudentAbsences / Add-StudentAbsences
 # Engine: ConvertTo-ScheduleRows / ConvertFrom-ScheduleRows / Get-FillOverlay / Test-BoardReadyToFill
 #         Set-BoardFill / Clear-BoardFill (a fill's picks put on the board, and taken off again)
+#         Get-BoardCallsigns / Test-BoardLinePairedWing (the callsigns Export will write)
 # One day at a time: Resolve-SheetRowDays / ConvertFrom-SheetRows / Import-BoardDayLines / Get-BoardSheetState / Get-SheetBannerInfo / Get-SheetDaysToAdd
 #         Set-BoardSheetSync / ConvertFrom-PublishedRows / Get-PublishedContextRows / Split-FillResult
 # Files:  Save-BoardState / Open-BoardState / Get-SavedBoardDays
@@ -1227,6 +1228,132 @@ function Clear-BoardFill {
                 }
                 Step-BoardVersion $Board
                 return $off
+}
+
+# True when a board line flies wing to another line of -ById (WingOfLineId), both able to fly
+# formation: the engine's Test-IsPairedWing, on board lines
+function Test-BoardLinePairedWing {
+                param ($Line, [hashtable]$ById)
+
+                $leadId = [string]$Line.WingOfLineId
+                if ($leadId -eq '' -or -not (Test-IsWingCapableType ([string]$Line.SortieType))) { return $false }
+                $lead = $ById[$leadId]
+                return ($null -ne $lead -and (Test-IsWingCapableType ([string]$lead.SortieType)))
+}
+
+# The callsign each line of a day goes out with, worked out the way Export does it (Invoke-FillSchedule
+# on the board as it stands), so the board can show it before Export:
+#   - a callsign typed on the line is kept; a blank one takes the IP's (Instructors sheet)
+#   - in ETD order, each formation lead takes the next FormCallsigns pair (restarting every day): the
+#     first for itself, the second for its wingman (the line paired to it), or else for Direct Support,
+#     the first open Day Local line after it within -FormLookAhead minutes. A formation's callsigns
+#     replace any typed on its lines, as in the export.
+#   - an O&B's return leg flies with the O&B's callsign
+# A formation lead is a line whose student flies a formation ride and is nobody's wingman. The ride is
+# the line's mission (looked up in the student's syllabus), or -AutoMissions[line id] for (auto).
+# Returns line id -> {Callsign; Num; Kind ('Typed', 'IP', 'Lead', 'Wing', 'DS', 'Return'); PairId}
+function Get-BoardCallsigns {
+                param (
+                                $Board,
+                                [string]$Day,
+                                [array]$Students = @(),
+                                [array]$Instructors = @(),
+                                [array]$Formations = @(),
+                                [double]$FormLookAhead = 22,
+                                [hashtable]$AutoMissions = @{},
+                                [string]$SimInstructor = 'SIM IP'
+                )
+
+                $map = @{}
+                $lines = @(Get-BoardDayLines -Board $Board -Day $Day)
+                $byId = @{}
+                foreach ($l in $lines) { $byId[[string]$l.Id] = $l }
+
+                # Typed, else the IP's (a blank callsign takes the IP's callsign and number)
+                foreach ($l in $lines) {
+                                $cs = ([string]$l.Callsign).Trim()
+                                $num = ([string]$l.Num).Trim()
+                                $kind = 'Typed'
+                                if ($cs -eq '') {
+                                                $ipName = ([string]$l.Instructor).Trim()
+                                                if ($ipName -eq '' -and (Test-IsSimSortieType ([string]$l.SortieType))) { $ipName = $SimInstructor }
+                                                $ip = Resolve-SortieInstructor -Instructors $Instructors -Instructor $ipName
+                                                $cs = ([string](Get-OptionalProperty $ip 'Callsign' '')).Trim()
+                                                $num = ([string](Get-OptionalProperty $ip 'Num' '')).Trim()
+                                                $kind = 'IP'
+                                }
+                                $map[[string]$l.Id] = [PSCustomObject]@{ Callsign = $cs; Num = $num; Kind = $kind; PairId = '' }
+                }
+
+                # Formation leads in ETD order
+                $pairs = @($Formations | Where-Object { $null -ne $_ })
+                $formIndex = 0
+                $claimed = @{}
+                for ($i = 0; $i -lt $lines.Count; $i++) {
+                                $l = $lines[$i]
+                                if ([string]::IsNullOrWhiteSpace([string]$l.Student) -or (Test-IsReturnSortieType ([string]$l.SortieType))) { continue }
+                                if ((Test-BoardLinePairedWing -Line $l -ById $byId) -or [string]$l.Notes -like '*Wingman to*') { continue }
+                                $missionName = ([string]$l.Mission).Trim()
+                                if ($missionName -eq '') { $missionName = ([string]$AutoMissions[[string]$l.Id]).Trim() }
+                                if ($missionName -eq '') { continue }
+                                $student = Resolve-StudentByName -Students $Students -Name ([string]$l.Student)
+                                if ($null -eq $student) { continue }
+                                $ride = Find-SyllabusMission -Student $student -Mission $missionName
+                                if ([string](Get-OptionalProperty $ride 'Type' '') -notlike '*Form*') { continue }
+
+                                # Its wingman, else Direct Support: the soonest open Day Local line in the look-ahead
+                                $partner = $null
+                                $partnerKind = ''
+                                if (Test-IsWingCapableType ([string]$l.SortieType)) {
+                                                foreach ($w in $lines) {
+                                                                if ([string]$w.WingOfLineId -eq [string]$l.Id -and (Test-IsWingCapableType ([string]$w.SortieType))) { $partner = $w; $partnerKind = 'Wing'; break }
+                                                }
+                                }
+                                if ($null -eq $partner) {
+                                                $end = $l.ETD.AddMinutes($FormLookAhead)
+                                                for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                                                                $o = $lines[$j]
+                                                                if ($claimed.ContainsKey([string]$o.Id) -or -not [string]::IsNullOrWhiteSpace([string]$o.Student)) { continue }
+                                                                if (-not (Test-IsWingCapableType ([string]$o.SortieType)) -or $o.ETD -lt $l.ETD -or $o.ETD -gt $end) { continue }
+                                                                if ($null -eq $partner -or $o.ETD -lt $partner.ETD) { $partner = $o }
+                                                }
+                                                if ($null -ne $partner) { $partnerKind = 'DS'; $claimed[[string]$partner.Id] = $true }
+                                }
+
+                                $leadInfo = $map[[string]$l.Id]
+                                $leadInfo.Kind = 'Lead'
+                                if ($null -ne $partner) { $leadInfo.PairId = [string]$partner.Id }
+                                if ($pairs.Count -gt 0) {
+                                                if ($formIndex -ge $pairs.Count) { $formIndex = 0 }
+                                                $wingIndex = $formIndex + 1
+                                                if ($wingIndex -ge $pairs.Count) { $wingIndex = 0 }
+                                                $leadInfo.Callsign = ([string]$pairs[$formIndex].Callsign).Trim()
+                                                $leadInfo.Num = ([string]$pairs[$formIndex].Num).Trim()
+                                }
+                                if ($null -ne $partner) {
+                                                $wingInfo = $map[[string]$partner.Id]
+                                                $wingInfo.Kind = $partnerKind
+                                                $wingInfo.PairId = [string]$l.Id
+                                                if ($pairs.Count -gt 0) {
+                                                                $wingInfo.Callsign = ([string]$pairs[$wingIndex].Callsign).Trim()
+                                                                $wingInfo.Num = ([string]$pairs[$wingIndex].Num).Trim()
+                                                }
+                                }
+                                if ($pairs.Count -gt 0) {
+                                                $formIndex += 2
+                                                if ($formIndex -ge $pairs.Count) { $formIndex = 0 }
+                                }
+                }
+
+                # Return legs fly with their O&B (when it has a student)
+                foreach ($l in $lines) {
+                                if (-not (Test-IsReturnSortieType ([string]$l.SortieType))) { continue }
+                                $ob = if ($l.LinkedLineId) { $byId[[string]$l.LinkedLineId] } else { $null }
+                                if ($null -eq $ob -or [string]::IsNullOrWhiteSpace([string]$ob.Student)) { continue }
+                                $from = $map[[string]$ob.Id]
+                                $map[[string]$l.Id] = [PSCustomObject]@{ Callsign = $from.Callsign; Num = $from.Num; Kind = 'Return'; PairId = [string]$ob.Id }
+                }
+                return $map
 }
 
 # Things worth a second look before filling. Returns a list of strings.
