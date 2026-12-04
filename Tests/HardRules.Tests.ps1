@@ -33,6 +33,14 @@ BeforeAll {
                                 'FT5104|2026-02-27 08:00|Jones, Bob'
                 )
 
+                # Formation syllabus (New-TestStudent -FormSyllabus) histories:
+                #   SoloReady  FF5008 done: FF5201 (formation solo, level 8) and FF5101 (level 9) to fly
+                #   SoloOnly   everything but FF5201: only the formation solo left
+                #   AAReady    FF5101 done: FF5102 (level 10) and AA5001 (level 19) to fly
+                $script:SoloReady = @('FI3101|2026-02-20 08:00', 'FF5007|2026-02-23 08:00|Lee, Ann', 'FF5008|2026-02-24 08:00|Lee, Ann')
+                $script:SoloOnly = @($script:SoloReady) + @('FF5101|2026-02-25 08:00|Lee, Ann', 'FF5102|2026-02-26 08:00|Lee, Ann', 'AA5001|2026-02-26 13:00|Lee, Ann', 'AA5002|2026-02-27 08:00|Lee, Ann')
+                $script:AAReady = @($script:SoloReady) + @('FF5201|2026-02-25 08:00', 'FF5101|2026-02-26 08:00|Lee, Ann')
+
                 function Invoke-HR {
                                 param (
                                                 $Student,
@@ -43,7 +51,8 @@ BeforeAll {
                                                 [double]$FormLookAhead = 22,
                                                 [hashtable]$LineContext = $null,
                                                 [switch]$Explain,
-                                                [switch]$IsWingCandidate
+                                                [switch]$IsWingCandidate,
+                                                $FormPartnerRow = $null
                                 )
                                 $splat = @{
                                                 Student         = $Student
@@ -57,6 +66,7 @@ BeforeAll {
                                 }
                                 if ($null -ne $Mission) { $splat['Mission'] = $Mission }
                                 if ($null -ne $LineContext) { $splat['LineContext'] = $LineContext }
+                                if ($null -ne $FormPartnerRow) { $splat['FormPartnerRow'] = $FormPartnerRow }
                                 return (Test-HardRules @splat)
                 }
 
@@ -652,7 +662,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'Held, Hank' -OnHold -Done 'FI3101|2026-02-20 08:00'
                                                 $v = Get-Viol (Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')) 'ON_HOLD'
                                                 $v.Severity | Should -Be 'Hard'
-                                                $v.Message | Should -Be 'Student is on hold'
+                                                $v.Message | Should -Be 'On hold (HOLD is checked for this student)'
                                                 $v.Mission | Should -Be ''
                                                 $v.Blocks | Should -BeTrue
                                 }
@@ -663,7 +673,7 @@ Describe 'Test-HardRules' {
                                                 $row.ETD = 'sometime'
                                                 $r = Invoke-HR -Student $s -Sortie $row -Explain
                                                 Get-RuleCodes $r | Should -Be @('BAD_ETD')
-                                                (Get-Viol $r 'BAD_ETD').Message | Should -Be "Line has no valid ETD ('sometime')"
+                                                (Get-Viol $r 'BAD_ETD').Message | Should -Be "This line's ETD ('sometime') isn't a time FAIS can read"
                                                 $r.Passed | Should -BeFalse
                                 }
 
@@ -671,7 +681,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 13:00' -SortieType 'O&B Return' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('RETURN_LINE')
-                                                (Get-Viol $r 'RETURN_LINE').Message | Should -Be 'O&B Return lines are filled from their O&B'
+                                                (Get-Viol $r 'RETURN_LINE').Message | Should -Be 'Return leg of an O&B: the student on the O&B flies it back, so it is never filled on its own'
                                                 $r.Passed | Should -BeFalse
                                 }
                 }
@@ -681,14 +691,14 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -OnHold -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('ON_HOLD')
-                                                (Get-Viol $r 'ON_HOLD').Message | Should -Be 'Student is on hold'
+                                                (Get-Viol $r 'ON_HOLD').Message | Should -Be 'On hold (HOLD is checked for this student)'
                                                 $r.Passed | Should -BeFalse
                                 }
 
                                 It 'ABSENCE: <Name>' -TestCases @(
-                                                @{ Name = 'overlap after the ETD (2.5 hr buffer)'; Start = '2026-03-03 12:00'; End = '2026-03-03 13:00'; Reason = 'Dentist'; Expected = 'Unavailable 1200-1300 (Dentist); sortie window 0830-1230' }
-                                                @{ Name = 'overlap before the ETD (1.5 hr buffer), no reason'; Start = '2026-03-03 07:00'; End = '2026-03-03 08:31'; Reason = ''; Expected = 'Unavailable 0700-0831; sortie window 0830-1230' }
-                                                @{ Name = 'multi-day absence shows dates'; Start = '2026-03-02 08:00'; End = '2026-03-04 17:00'; Reason = 'Leave'; Expected = 'Unavailable 02 Mar 0800-04 Mar 1700 (Leave); sortie window 0830-1230' }
+                                                @{ Name = 'overlap after the ETD (2.5 hr buffer)'; Start = '2026-03-03 12:00'; End = '2026-03-03 13:00'; Reason = 'Dentist'; Expected = 'Absent 1200-1300 (Dentist), and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)' }
+                                                @{ Name = 'overlap before the ETD (1.5 hr buffer), no reason'; Start = '2026-03-03 07:00'; End = '2026-03-03 08:31'; Reason = ''; Expected = 'Absent 0700-0831, and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)' }
+                                                @{ Name = 'multi-day absence shows dates'; Start = '2026-03-02 08:00'; End = '2026-03-04 17:00'; Reason = 'Leave'; Expected = 'Absent 02 Mar 0800-04 Mar 1700 (Leave), and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)' }
                                                 @{ Name = 'ends exactly at window start'; Start = '2026-03-03 07:00'; End = '2026-03-03 08:30'; Reason = 'Appt'; Expected = $null }
                                                 @{ Name = 'starts exactly at window end'; Start = '2026-03-03 12:30'; End = '2026-03-03 14:00'; Reason = 'Appt'; Expected = $null }
                                                 @{ Name = 'different day'; Start = '2026-03-04 09:00'; End = '2026-03-04 11:00'; Reason = 'Appt'; Expected = $null }
@@ -711,28 +721,28 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00' -Absences $abs
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 10:00' -Instructor 'Jones, Bob') -Explain
                                                 @($r.Violations | Where-Object { $_.Rule -eq 'ABSENCE' }).Count | Should -Be 1
-                                                (Get-Viol $r 'ABSENCE').Message | Should -Be 'Unavailable 0900-0930 (One); sortie window 0830-1230'
+                                                (Get-Viol $r 'ABSENCE').Message | Should -Be 'Absent 0900-0930 (One), and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)'
                                 }
 
                                 It 'CAP_OB' {
                                                 $s = New-TestStudent -Name 'A' -IsCap -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('CAP_OB')
-                                                (Get-Viol $r 'CAP_OB').Message | Should -Be "CAP students can't fly O&Bs"
+                                                (Get-Viol $r 'CAP_OB').Message | Should -Be "CAP student, and CAP students don't fly O&Bs"
                                 }
 
                                 It 'CAP_SINGLE_TURN: a CAP student who already flew today' {
                                                 $s = New-TestStudent -Name 'A' -IsCap -Done 'FI3101|2026-02-20 08:00', 'FT5001|2026-03-03 07:00|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 13:00' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('CAP_SINGLE_TURN')
-                                                (Get-Viol $r 'CAP_SINGLE_TURN').Message | Should -Be 'CAP student already flies today (0700 FT5001)'
+                                                (Get-Viol $r 'CAP_SINGLE_TURN').Message | Should -Be 'CAP student who already flies today (0700 FT5001); CAP students fly once a day'
                                 }
 
                                 It 'CAP_SINGLE_TURN counts a later pinned flight (reservation)' {
                                                 $s = New-TestStudent -Name 'A' -IsCap -Done 'FI3101|2026-02-20 08:00'
                                                 Add-StudentReservation -Student $s -LineId 'P1' -ETD '2026-03-03 15:00' -SortieType 'Day Local' -Instructor 'Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1')
-                                                (Get-Viol $r 'CAP_SINGLE_TURN').Message | Should -Be 'CAP student already flies today (1500)'
+                                                (Get-Viol $r 'CAP_SINGLE_TURN').Message | Should -Be 'CAP student who already flies today (1500); CAP students fly once a day'
                                 }
 
                                 It 'CAP_SINGLE_TURN ignores sims today and does not apply on a sim line' {
@@ -752,21 +762,21 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-03-03 06:00', 'FT5001|2026-03-03 09:30|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 13:00' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('TRIPLE_TURN')
-                                                (Get-Viol $r 'TRIPLE_TURN').Message | Should -Be 'Already has 2 events today (0600 FI3101, 0930 FT5001) - triple turn'
+                                                (Get-Viol $r 'TRIPLE_TURN').Message | Should -Be 'Already has 2 events today (0600 FI3101, 0930 FT5001); a third in one day is not allowed'
                                 }
 
                                 It 'TRIPLE_TURN counts a completed event plus a later reservation' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-03-03 06:00'
                                                 Add-StudentReservation -Student $s -LineId 'P1' -ETD '2026-03-03 16:30' -SortieType 'OFT' -Mission 'FE3102' -Instructor 'SIM IP'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 11:00' -Instructor 'Jones, Bob' -Id 'L1')
-                                                (Get-Viol $r 'TRIPLE_TURN').Message | Should -Be 'Already has 2 events today (0600 FI3101, 1630 FE3102) - triple turn'
+                                                (Get-Viol $r 'TRIPLE_TURN').Message | Should -Be 'Already has 2 events today (0600 FI3101, 1630 FE3102); a third in one day is not allowed'
                                 }
 
                                 It 'OB_NOT_ONLY_EVENT: an O&B must be the only event of the day' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-03-03 06:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 10:00' -SortieType 'O&B' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('OB_NOT_ONLY_EVENT')
-                                                (Get-Viol $r 'OB_NOT_ONLY_EVENT').Message | Should -Be "O&B must be the day's only event (has 0600 FI3101)"
+                                                (Get-Viol $r 'OB_NOT_ONLY_EVENT').Message | Should -Be "Already has an event today (0600 FI3101), and an O&B has to be the student's only event that day"
                                 }
 
                                 It 'OB_NOT_ONLY_EVENT does not apply to a Day Local with one event today' {
@@ -798,7 +808,7 @@ Describe 'Test-HardRules' {
                                                 @{ Etd = '2026-03-03 12:59'; Rule = $null; Message = $null; Note = $null }
                                                 @{ Etd = '2026-03-03 13:00'; Rule = $null; Message = $null; Note = 'If this is a Night Flight SP will not have Duty Day' }
                                                 @{ Etd = '2026-03-03 16:00'; Rule = $null; Message = $null; Note = 'If this is a Night Flight SP will not have Duty Day' }
-                                                @{ Etd = '2026-03-03 16:30'; Rule = 'DUTY_DAY'; Message = 'Duty day: 9.5 hr between 0700 and 1630 events (> 9 hr max)'; Note = $null }
+                                                @{ Etd = '2026-03-03 16:30'; Rule = 'DUTY_DAY'; Message = 'Duty day too long: 9.5 hr from the 0700 event to the 1630 event (9 hr max)'; Note = $null }
                                 ) {
                                                 $s = New-TestStudent -Name 'A' -Done $script:TT
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD $Etd -Instructor 'Jones, Bob') -Explain
@@ -819,7 +829,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-27 08:00'
                                                 Add-StudentReservation -Student $s -LineId 'P1' -ETD '2026-03-03 16:30' -SortieType 'OFT' -Mission 'FE3102' -Instructor 'SIM IP'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 07:00' -Instructor 'Jones, Bob' -Id 'L1')
-                                                (Get-Viol $r 'DUTY_DAY').Message | Should -Be 'Duty day: 9.5 hr between 0700 and 1630 events (> 9 hr max)'
+                                                (Get-Viol $r 'DUTY_DAY').Message | Should -Be 'Duty day too long: 9.5 hr from the 0700 event to the 1630 event (9 hr max)'
                                 }
 
                                 It 'reservations count for turn time in both directions' {
@@ -873,7 +883,7 @@ Describe 'Test-HardRules' {
                                                 $rt = New-TestRow -ETD '2026-03-03 14:00' -SortieType 'O&B Return' -Instructor 'Jones, Bob' -Id 'R1'
                                                 $r = Invoke-HR -Student $s -Sortie $ob -Schedule @($ob, $rt) -Explain
                                                 Get-RuleCodes $r | Should -Be @('OB_NOT_ONLY_EVENT', 'RETURN_TURN_TIME')
-                                                (Get-Viol $r 'OB_NOT_ONLY_EVENT').Message | Should -Be "O&B must be the day's only event (has 1600 FE3102)"
+                                                (Get-Viol $r 'OB_NOT_ONLY_EVENT').Message | Should -Be "Already has an event today (1600 FE3102), and an O&B has to be the student's only event that day"
                                                 (Get-Viol $r 'RETURN_TURN_TIME').Message | Should -Be 'Return leg 1400: turn time 2.0 hr < 3.25 hr (vs 1600 FE3102)'
                                                 @($r.Notes) | Should -Be @('If this is a Night Flight SP will not have Duty Day')
                                 }
@@ -881,7 +891,7 @@ Describe 'Test-HardRules' {
                                 It 'return leg notes and RETURN_DUTY_DAY: return at <ReturnEtd>' -TestCases @(
                                                 @{ ReturnEtd = '2026-03-03 09:15'; Rule = $null; Message = $null; Note = 'Return Leg: Less than 3.5 hr TT, Flt/CC Approval Required' }
                                                 @{ ReturnEtd = '2026-03-03 13:00'; Rule = $null; Message = $null; Note = 'Return Leg: Night Flight Warning' }
-                                                @{ ReturnEtd = '2026-03-03 15:30'; Rule = 'RETURN_DUTY_DAY'; Message = 'Return leg 1530: duty day 9.5 hr (> 9 hr max, vs 0600 FI3101)'; Note = $null }
+                                                @{ ReturnEtd = '2026-03-03 15:30'; Rule = 'RETURN_DUTY_DAY'; Message = 'Duty day too long: the 1530 return leg is 9.5 hr from the 0600 FI3101 (9 hr max)'; Note = $null }
                                 ) {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-03-03 06:00'
                                                 $ob = New-TestRow -ETD '2026-03-03 10:00' -SortieType 'O&B' -Instructor 'Jones, Bob' -Id 'OB1' -LinkedLineId 'R1'
@@ -911,7 +921,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-27 08:00', 'FT5001|2026-03-02 07:00|Jones, Bob', 'FT5102|2026-03-02 18:30|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 07:30' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('CREW_REST')
-                                                (Get-Viol $r 'CREW_REST').Message | Should -Be 'Crew rest 13.0 hr < 15 hr since Mon 1830 FT5102'
+                                                (Get-Viol $r 'CREW_REST').Message | Should -Be 'Only 13.0 hr since their last event the day before (Mon 1830 FT5102); crew rest needs 15 hr'
                                                 $r.Passed | Should -BeFalse
                                 }
 
@@ -932,7 +942,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-27 08:00'
                                                 Add-StudentReservation -Student $s -LineId 'P0' -ETD '2026-03-02 20:00' -SortieType 'OFT' -Mission 'FE3102' -Instructor 'SIM IP'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 07:30' -Instructor 'Jones, Bob' -Id 'L1')
-                                                (Get-Viol $r 'CREW_REST').Message | Should -Be 'Crew rest 11.5 hr < 15 hr since Mon 2000 FE3102'
+                                                (Get-Viol $r 'CREW_REST').Message | Should -Be 'Only 11.5 hr since their last event the day before (Mon 2000 FE3102); crew rest needs 15 hr'
                                 }
 
                                 It 'CREW_REST_NEXT: under 15 hr before the next day''s first event (reservation)' {
@@ -941,13 +951,13 @@ Describe 'Test-HardRules' {
                                                 Add-StudentReservation -Student $s -LineId 'W2' -ETD '2026-03-04 12:00' -SortieType 'Day Local' -Instructor 'Lee, Ann'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 18:00' -Instructor 'Jones, Bob' -Id 'L1')
                                                 Get-RuleCodes $r | Should -Be @('CREW_REST_NEXT')
-                                                (Get-Viol $r 'CREW_REST_NEXT').Message | Should -Be 'Crew rest 12.0 hr < 15 hr before Wed 0600 FE3102'
+                                                (Get-Viol $r 'CREW_REST_NEXT').Message | Should -Be 'Only 12.0 hr before their first event the next day (Wed 0600 FE3102); crew rest needs 15 hr'
                                 }
 
                                 It 'CREW_REST_NEXT: a completed event on the next day counts too' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-27 08:00', 'FT5001|2026-03-04 06:00|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 18:00' -Instructor 'Jones, Bob')
-                                                (Get-Viol $r 'CREW_REST_NEXT').Message | Should -Be 'Crew rest 12.0 hr < 15 hr before Wed 0600 FT5001'
+                                                (Get-Viol $r 'CREW_REST_NEXT').Message | Should -Be 'Only 12.0 hr before their first event the next day (Wed 0600 FT5001); crew rest needs 15 hr'
                                 }
 
                                 It 'CREW_REST_NEXT measures from the O&B return leg when there is one' {
@@ -957,7 +967,7 @@ Describe 'Test-HardRules' {
                                                 $rt = New-TestRow -ETD '2026-03-03 16:00' -SortieType 'O&B Return' -Instructor 'Jones, Bob' -Id 'R1'
                                                 $r = Invoke-HR -Student $s -Sortie $ob -Schedule @($ob, $rt) -Explain
                                                 Get-RuleCodes $r | Should -Be @('CREW_REST_NEXT')
-                                                (Get-Viol $r 'CREW_REST_NEXT').Message | Should -Be 'Crew rest 14.0 hr < 15 hr before Wed 0600 FE3102'
+                                                (Get-Viol $r 'CREW_REST_NEXT').Message | Should -Be 'Only 14.0 hr before their first event the next day (Wed 0600 FE3102); crew rest needs 15 hr'
 
                                                 # Without the return leg the O&B itself is 17 hr out
                                                 $r2 = Invoke-HR -Student $s -Sortie $ob -Schedule @($ob) -Explain
@@ -974,10 +984,10 @@ Describe 'Test-HardRules' {
 
                 Context 'experienced IPs and unsat events' {
                                 It 'EXP_IP: <Who> student with a non-experienced IP' -TestCases @(
-                                                @{ Who = 'CAP'; Cap = $true; Intl = $false; Ip = 'Lee, Ann'; Expected = "CAP student needs an experienced IP (Lee, Ann isn't)" }
-                                                @{ Who = 'International'; Cap = $false; Intl = $true; Ip = 'Lee, Ann'; Expected = "International student needs an experienced IP (Lee, Ann isn't)" }
-                                                @{ Who = 'CAP+International'; Cap = $true; Intl = $true; Ip = 'Lee, Ann'; Expected = "CAP student needs an experienced IP (Lee, Ann isn't)" }
-                                                @{ Who = 'CAP (no IP)'; Cap = $true; Intl = $false; Ip = ''; Expected = "CAP student needs an experienced IP (NEED IP isn't)" }
+                                                @{ Who = 'CAP'; Cap = $true; Intl = $false; Ip = 'Lee, Ann'; Expected = "CAP student, and Lee, Ann isn't marked as an experienced IP (CAP students need one)" }
+                                                @{ Who = 'International'; Cap = $false; Intl = $true; Ip = 'Lee, Ann'; Expected = "International student, and Lee, Ann isn't marked as an experienced IP (international students need one)" }
+                                                @{ Who = 'CAP+International'; Cap = $true; Intl = $true; Ip = 'Lee, Ann'; Expected = "CAP student, and Lee, Ann isn't marked as an experienced IP (CAP students need one)" }
+                                                @{ Who = 'CAP (no IP)'; Cap = $true; Intl = $false; Ip = ''; Expected = "CAP student, and this line has no IP yet (CAP students need an experienced one)" }
                                 ) {
                                                 $s = New-TestStudent -Name 'A' -IsCap:$Cap -IsInternational:$Intl -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor $Ip)
@@ -988,7 +998,7 @@ Describe 'Test-HardRules' {
                                 It 'EXP_IP also applies on an O&B' {
                                                 $s = New-TestStudent -Name 'A' -IsInternational -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Lee, Ann')
-                                                (Get-Viol $r 'EXP_IP').Message | Should -Be "International student needs an experienced IP (Lee, Ann isn't)"
+                                                (Get-Viol $r 'EXP_IP').Message | Should -Be "International student, and Lee, Ann isn't marked as an experienced IP (international students need one)"
                                 }
 
                                 It 'EXP_IP passes with an experienced IP and does not apply on sims' {
@@ -1004,14 +1014,14 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -UnsatSim -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType $SortieType -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('UNSAT_SIM')
-                                                (Get-Viol $r 'UNSAT_SIM').Message | Should -Be 'Unsat sim on record - no Day Local/O&B until a re-sim in an OFT'
+                                                (Get-Viol $r 'UNSAT_SIM').Message | Should -Be 'Last sim was unsatisfactory: no flights until a re-sim in an OFT'
                                                 (Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'OFT')).Passed | Should -BeTrue
                                 }
 
                                 It 'UNSAT_SIM names the sim that cleans it up (<Kind>)' -TestCases @(
-                                                @{ Kind = 'OFT'; Expected = 'Unsat sim on record - no Day Local/O&B until a re-sim in an OFT' }
-                                                @{ Kind = 'IFT'; Expected = 'Unsat sim on record - no Day Local/O&B until a re-sim in an OFT or IFT' }
-                                                @{ Kind = ''; Expected = 'Unsat sim on record - no Day Local/O&B until a re-sim in an OFT' }
+                                                @{ Kind = 'OFT'; Expected = 'Last sim was unsatisfactory: no flights until a re-sim in an OFT' }
+                                                @{ Kind = 'IFT'; Expected = 'Last sim was unsatisfactory: no flights until a re-sim in an OFT or IFT' }
+                                                @{ Kind = ''; Expected = 'Last sim was unsatisfactory: no flights until a re-sim in an OFT' }
                                 ) {
                                                 $s = New-TestStudent -Name 'A' -UnsatSim -UnsatSimType $Kind -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')
@@ -1025,7 +1035,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -UnsatFlight -Done 'FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob', 'FT5102|2026-02-24 08:00|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType $SortieType)
                                                 Get-RuleCodes $r | Should -Be @('UNSAT_FLIGHT')
-                                                (Get-Viol $r 'UNSAT_FLIGHT').Message | Should -Be 'Unsat flight on record - no OFT/IFT until re-fly'
+                                                (Get-Viol $r 'UNSAT_FLIGHT').Message | Should -Be 'Last flight was unsatisfactory: no sims until they fly again'
                                                 (Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')).Passed | Should -BeTrue
                                 }
                 }
@@ -1035,7 +1045,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')
                                                 Get-RuleCodes $r | Should -Be @('NO_ELIGIBLE_EVENT')
-                                                (Get-Viol $r 'NO_ELIGIBLE_EVENT').Message | Should -Be 'No eligible Day Local events (next: FI3101 IFT)'
+                                                (Get-Viol $r 'NO_ELIGIBLE_EVENT').Message | Should -Be 'Nothing they can fly on a Day Local line: next up is FI3101 (IFT sim)'
                                                 @($r.EventResults).Count | Should -Be 0
                                                 $r.Passed | Should -BeFalse
                                 }
@@ -1043,26 +1053,26 @@ Describe 'Test-HardRules' {
                                 It 'NO_ELIGIBLE_EVENT lists up to three next events' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob', 'FT5102|2026-02-24 08:00|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Jones, Bob')
-                                                (Get-Viol $r 'NO_ELIGIBLE_EVENT').Message | Should -Be 'No eligible O&B events (next: FE3102 OFT, FT5103 SingleSolo, FN3201 IFT)'
+                                                (Get-Viol $r 'NO_ELIGIBLE_EVENT').Message | Should -Be 'Nothing they can fly on an O&B line: next up are FE3102 (OFT sim), FT5103 (solo), FN3201 (IFT sim)'
                                 }
 
                                 It 'NO_ELIGIBLE_EVENT: O&B with no second leg' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Jones, Bob')
-                                                (Get-Viol $r 'NO_ELIGIBLE_EVENT').Message | Should -Be 'No eligible O&B events (no second O&B leg available after FT5102)'
+                                                (Get-Viol $r 'NO_ELIGIBLE_EVENT').Message | Should -Be 'An O&B takes two rides, and after FT5102 there is no ride left for the return leg'
                                 }
 
                                 It 'NO_ELIGIBLE_EVENT: syllabus complete or waiting on reserved events' {
                                                 $done = @(New-TestSyllabus | ForEach-Object { "$($_.Mission)|2026-02-2$($_.SyllabusID % 7) 08:00|Lee, Ann" })
                                                 $s = New-TestStudent -Name 'A' -Done $done
                                                 (Get-Viol (Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')) 'NO_ELIGIBLE_EVENT').Message |
-                                                                Should -Be 'No eligible Day Local events (syllabus complete or waiting on reserved events)'
+                                                                Should -Be 'Nothing left to schedule: the syllabus is done, or the next events are already on other lines'
 
                                                 $s2 = New-TestStudent -Name 'B' -Done 'FI3101|2026-02-20 08:00'
                                                 Add-StudentReservation -Student $s2 -LineId 'P1' -ETD '2026-03-05 08:00' -SortieType 'Day Local' -Mission 'FT5001' -Instructor 'Jones, Bob'
                                                 Add-StudentReservation -Student $s2 -LineId 'P2' -ETD '2026-03-05 13:00' -SortieType 'OFT' -Mission 'FE3102' -Instructor 'SIM IP'
                                                 (Get-Viol (Invoke-HR -Student $s2 -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1')) 'NO_ELIGIBLE_EVENT').Message |
-                                                                Should -Be 'No eligible Day Local events (syllabus complete or waiting on reserved events)'
+                                                                Should -Be 'Nothing left to schedule: the syllabus is done, or the next events are already on other lines'
                                 }
 
                                 It 'MISSION_NOT_FOUND' {
@@ -1077,9 +1087,9 @@ Describe 'Test-HardRules' {
                                 }
 
                                 It 'NOT_OPTED (<Why>)' -TestCases @(
-                                                @{ Why = 'already complete'; Done = @('FI3101|2026-02-20 08:00'); Type = 'IFT'; Ip = ''; Mission = 'FI3101'; Expected = 'Not opted for FI3101: already complete' }
-                                                @{ Why = 'prereq'; Done = @(); Type = 'Day Local'; Ip = 'Jones, Bob'; Mission = 'FT5102'; Expected = "Not opted for FT5102: FT5001 isn't complete yet" }
-                                                @{ Why = 'sim before its prereq flight'; Done = @('FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob'); Type = 'OFT'; Ip = ''; Mission = 'FN3201'; Expected = "Not opted for FN3201: FT5102 isn't complete yet" }
+                                                @{ Why = 'already complete'; Done = @('FI3101|2026-02-20 08:00'); Type = 'IFT'; Ip = ''; Mission = 'FI3101'; Expected = 'FI3101 is already complete' }
+                                                @{ Why = 'prereq'; Done = @(); Type = 'Day Local'; Ip = 'Jones, Bob'; Mission = 'FT5102'; Expected = "Can't fly FT5102 yet: FT5001 has to be done first" }
+                                                @{ Why = 'sim before its prereq flight'; Done = @('FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob'); Type = 'OFT'; Ip = ''; Mission = 'FN3201'; Expected = "Can't fly FN3201 yet: FT5102 has to be done first" }
                                 ) {
                                                 $s = New-TestStudent -Name 'A' -Done $Done
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType $Type -Instructor $Ip) -Mission $Mission -Explain
@@ -1098,7 +1108,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00'
                                                 ($s.Syllabus | Where-Object { $_.Mission -eq 'FE3102' }).Prereqs = 'FI3101, FT5001'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'OFT') -Mission 'FE3102' -Explain
-                                                (Get-EvtViol $r 'FE3102' 'NOT_OPTED').Message | Should -Be "Not opted for FE3102: FT5001 isn't complete yet"
+                                                (Get-EvtViol $r 'FE3102' 'NOT_OPTED').Message | Should -Be "Can't fly FE3102 yet: FT5001 has to be done first"
                                                 $r.Passed | Should -BeFalse
                                 }
 
@@ -1106,7 +1116,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A'
                                                 ($s.Syllabus | Where-Object { $_.Mission -eq 'FT5190' }).Prereqs = 'FT5104, FN3201'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob') -Mission 'FT5190' -Explain
-                                                (Get-EvtViol $r 'FT5190' 'NOT_OPTED').Message | Should -Be "Not opted for FT5190: FT5104, FN3201 aren't complete yet"
+                                                (Get-EvtViol $r 'FT5190' 'NOT_OPTED').Message | Should -Be "Can't fly FT5190 yet: FT5104, FN3201 have to be done first"
                                 }
 
                                 It 'a pinned line with a mission the student is not opted for is kept and flagged OVERRIDE' {
@@ -1115,7 +1125,7 @@ Describe 'Test-HardRules' {
                                                 $fill = Invoke-FillSchedule -Schedule @($row) -Students $s -Instructors (New-TestInstructors) -SoftWeights (New-TestSoftWeights) 6>$null 3>$null
                                                 $out = $fill.Schedule[0]
                                                 (Get-NameText $out.Mission) | Should -Be 'FT5102'
-                                                $out.Notes | Should -BeLike "*OVERRIDE: Not opted for FT5102: FT5001 isn't complete yet*"
+                                                $out.Notes | Should -BeLike "*OVERRIDE: Can't fly FT5102 yet: FT5001 has to be done first*"
                                                 @($fill.Overrides).Count | Should -Be 1
                                 }
 
@@ -1126,12 +1136,12 @@ Describe 'Test-HardRules' {
                                                 $out = $fill.Schedule[0]
                                                 (Get-NameText $out.Mission) | Should -Be 'XX1234'
                                                 $out.Notes | Should -BeLike "*OVERRIDE: XX1234 isn't in A's syllabus*"
-                                                $out.Notes | Should -Not -BeLike '*mission left blank*'
+                                                $out.Notes | Should -Not -BeLike '*left blank*'
                                 }
 
                                 It 'MISSION_NOT_ELIGIBLE (<Why>)' -TestCases @(
-                                                @{ Why = 'type'; Done = @('FI3101|2026-02-20 08:00'); Type = 'Day Local'; Ip = 'Jones, Bob'; Mission = 'FE3102'; Expected = "FE3102 isn't eligible here (Type OFT not allowed on Day Local)" }
-                                                @{ Why = 'no second O&B leg'; Done = @('FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob'); Type = 'O&B'; Ip = 'Jones, Bob'; Mission = 'FT5102'; Expected = "FT5102 isn't eligible here (no second O&B leg available)" }
+                                                @{ Why = 'type'; Done = @('FI3101|2026-02-20 08:00'); Type = 'Day Local'; Ip = 'Jones, Bob'; Mission = 'FE3102'; Expected = "FE3102 is an OFT sim, which can't go on a Day Local line" }
+                                                @{ Why = 'no second O&B leg'; Done = @('FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob'); Type = 'O&B'; Ip = 'Jones, Bob'; Mission = 'FT5102'; Expected = 'An O&B takes two rides, and after FT5102 there is no ride left for the return leg' }
                                 ) {
                                                 $s = New-TestStudent -Name 'A' -Done $Done
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType $Type -Instructor $Ip) -Mission $Mission -Explain
@@ -1148,7 +1158,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00'
                                                 Add-StudentReservation -Student $s -LineId 'P9' -ETD '2026-03-05 10:00' -SortieType 'Day Local' -Mission 'FT5001' -Instructor 'Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1') -Mission 'FT5001'
-                                                (Get-EvtViol $r 'FT5001' 'MISSION_NOT_ELIGIBLE').Message | Should -Be "FT5001 isn't eligible here (already pinned on another line)"
+                                                (Get-EvtViol $r 'FT5001' 'MISSION_NOT_ELIGIBLE').Message | Should -Be "FT5001 is already on another of their lines"
                                                 $r.Passed | Should -BeFalse
 
                                                 $own = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'P9') -Mission 'FT5001'
@@ -1170,7 +1180,7 @@ Describe 'Test-HardRules' {
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Jones, Bob' -Id 'OB1')
                                                 @($r.Violations).Count | Should -Be 0
                                                 $v = Get-EvtViol $r 'FF5201' 'FORM_ON_OB'
-                                                $v.Message | Should -Be "Formation events can't be flown on an O&B"
+                                                $v.Message | Should -Be 'FF5201 is a formation ride, and O&Bs are flown single-ship'
                                                 $v.Mission | Should -Be 'FF5201'
                                                 @((Get-EvtResult $r 'FF5201').Violations | ForEach-Object { $_.Rule }) | Should -Be @('FORM_ON_OB')
                                                 $r.Passed | Should -BeFalse
@@ -1182,11 +1192,11 @@ Describe 'Test-HardRules' {
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Ortiz, Sam') -Mission 'FT5190' -Explain
                                                 $er = Get-EvtResult $r 'FT5190'
                                                 @($er.Violations | ForEach-Object { $_.Rule }) | Should -Be @('MISSION_NOT_ELIGIBLE', 'CHECK_ON_OB', 'OB_NO_SECOND_LEG', 'CHECK_SAME_IP', 'CHECK_NEEDS_CHECK_IP')
-                                                (Get-EvtViol $r 'FT5190' 'MISSION_NOT_ELIGIBLE').Message | Should -Be "FT5190 isn't eligible here (no second O&B leg available)"
-                                                (Get-EvtViol $r 'FT5190' 'CHECK_ON_OB').Message | Should -Be "Checkrides can't be flown on an O&B"
-                                                (Get-EvtViol $r 'FT5190' 'OB_NO_SECOND_LEG').Message | Should -Be 'No flyable return-leg event after FT5190'
-                                                (Get-EvtViol $r 'FT5190' 'CHECK_SAME_IP').Message | Should -Be 'Evaluator Ortiz, Sam already flew with this student (FT5103 25 Feb)'
-                                                (Get-EvtViol $r 'FT5190' 'CHECK_NEEDS_CHECK_IP').Message | Should -Be "Checkride needs a Check IP (Ortiz, Sam isn't)"
+                                                (Get-EvtViol $r 'FT5190' 'MISSION_NOT_ELIGIBLE').Message | Should -Be 'An O&B takes two rides, and after FT5190 there is no ride left for the return leg'
+                                                (Get-EvtViol $r 'FT5190' 'CHECK_ON_OB').Message | Should -Be "FT5190 is a checkride, and checkrides aren't flown on O&Bs"
+                                                (Get-EvtViol $r 'FT5190' 'OB_NO_SECOND_LEG').Message | Should -Be 'An O&B takes two rides, and after FT5190 there is no ride left for the return leg'
+                                                (Get-EvtViol $r 'FT5190' 'CHECK_SAME_IP').Message | Should -Be "FT5190 is a checkride, and Ortiz, Sam already flew with this student (FT5103 25 Feb); a checkride needs an IP who hasn't"
+                                                (Get-EvtViol $r 'FT5190' 'CHECK_NEEDS_CHECK_IP').Message | Should -Be "FT5190 is a checkride, and Ortiz, Sam isn't a check pilot"
                                                 @($r.Violations).Count | Should -Be 0
                                                 $r.Passed | Should -BeFalse
                                 }
@@ -1194,7 +1204,7 @@ Describe 'Test-HardRules' {
                                 It 'OB_NO_SECOND_LEG when the only follow-on is a solo' {
                                                 $s = New-TestStudent -Name 'A' -Done 'FI3101|2026-02-20 08:00', 'FT5001|2026-02-23 08:00|Jones, Bob'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Jones, Bob') -Mission 'FT5102' -Explain
-                                                (Get-EvtViol $r 'FT5102' 'OB_NO_SECOND_LEG').Message | Should -Be 'No flyable return-leg event after FT5102'
+                                                (Get-EvtViol $r 'FT5102' 'OB_NO_SECOND_LEG').Message | Should -Be 'An O&B takes two rides, and after FT5102 there is no ride left for the return leg'
                                 }
 
                                 It 'OB_RETURN_CHECK: the return leg would be a checkride' {
@@ -1203,7 +1213,7 @@ Describe 'Test-HardRules' {
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -SortieType 'O&B' -Instructor 'Jones, Bob')
                                                 @($r.Violations).Count | Should -Be 0
                                                 $v = Get-EvtViol $r 'FT5104' 'OB_RETURN_CHECK'
-                                                $v.Message | Should -Be 'Return leg would be checkride FT5190'
+                                                $v.Message | Should -Be "The return leg would have to be FT5190, a checkride, and checkrides aren't flown on O&Bs"
                                                 $v.Mission | Should -Be 'FT5104'
                                                 $r.Passed | Should -BeFalse
                                 }
@@ -1212,7 +1222,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done $script:AllButCheck
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob')
                                                 @((Get-EvtResult $r 'FT5190').Violations | ForEach-Object { $_.Rule }) | Should -Be @('CHECK_SAME_IP')
-                                                (Get-EvtViol $r 'FT5190' 'CHECK_SAME_IP').Message | Should -Be 'Evaluator Jones, Bob already flew with this student (FT5104 27 Feb)'
+                                                (Get-EvtViol $r 'FT5190' 'CHECK_SAME_IP').Message | Should -Be "FT5190 is a checkride, and Jones, Bob already flew with this student (FT5104 27 Feb); a checkride needs an IP who hasn't"
                                                 $r.Passed | Should -BeFalse
                                 }
 
@@ -1228,7 +1238,7 @@ Describe 'Test-HardRules' {
                                                 $s = New-TestStudent -Name 'A' -Done $script:AllButCheck
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Leech, Tom')
                                                 @((Get-EvtResult $r 'FT5190').Violations | ForEach-Object { $_.Rule }) | Should -Be @('CHECK_NEEDS_CHECK_IP')
-                                                (Get-EvtViol $r 'FT5190' 'CHECK_NEEDS_CHECK_IP').Message | Should -Be "Checkride needs a Check IP (Leech, Tom isn't)"
+                                                (Get-EvtViol $r 'FT5190' 'CHECK_NEEDS_CHECK_IP').Message | Should -Be "FT5190 is a checkride, and Leech, Tom isn't a check pilot"
                                 }
                 }
 
@@ -1299,7 +1309,7 @@ Describe 'Test-HardRules' {
                                                 $r = Invoke-HR -Student $lead -Sortie $script:LeadRow -Schedule @($script:LeadRow, $late) -Students @($lead)
                                                 @($r.Violations).Count | Should -Be 0
                                                 $v = Get-EvtViol $r 'FF5201' 'FORM_NO_WING_LINE'
-                                                $v.Message | Should -Be 'No open Day Local line within 22 min for a wingman/DS'
+                                                $v.Message | Should -Be 'FF5201 is a formation ride and needs a second jet, but no open Day Local line takes off within 22 min of this one'
                                                 $v.Severity | Should -Be 'Hard'
                                                 $r.Passed | Should -BeFalse
 
@@ -1307,7 +1317,7 @@ Describe 'Test-HardRules' {
                                                 $r30 = Invoke-HR -Student $lead -Sortie $script:LeadRow -Schedule @($script:LeadRow, $late) -Students @($lead) -FormLookAhead 30
                                                 $r30.Passed | Should -BeTrue
                                                 $r15 = Invoke-HR -Student $lead -Sortie $script:LeadRow -Schedule @($script:LeadRow) -Students @($lead) -FormLookAhead 15
-                                                (Get-EvtViol $r15 'FF5201' 'FORM_NO_WING_LINE').Message | Should -Be 'No open Day Local line within 15 min for a wingman/DS'
+                                                (Get-EvtViol $r15 'FF5201' 'FORM_NO_WING_LINE').Message | Should -Be 'FF5201 is a formation ride and needs a second jet, but no open Day Local line takes off within 15 min of this one'
                                 }
 
                                 It 'lines that cannot take a wingman do not count: <Why>' -TestCases @(
@@ -1330,7 +1340,7 @@ Describe 'Test-HardRules' {
                                                 $single = New-TestStudent -Name 'Single' -Done 'FI3101|2026-02-20 08:00'
                                                 $r = Invoke-HR -Student $lead -Sortie $script:LeadRow -Schedule @($script:LeadRow, $script:OpenRow) -Students @($lead, $single)
                                                 $v = Get-EvtViol $r 'FF5201' 'FORM_PREFER_SINGLE'
-                                                $v.Message | Should -Be 'No formation wingman available; another student can fly single-ship here'
+                                                $v.Message | Should -Be 'No other student is up for a formation ride, and another student can fly single-ship here instead'
                                                 $v.Severity | Should -Be 'Advisory'
                                                 $v.Blocks | Should -BeTrue
                                                 $v.Mission | Should -Be 'FF5201'
@@ -1385,6 +1395,110 @@ Describe 'Test-HardRules' {
                                 }
                 }
 
+                Context 'formation solos and formation pairs' {
+                                BeforeAll {
+                                                $script:FLead = New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1'
+                                                $script:FOpen = New-TestRow -ETD '2026-03-03 08:10' -Instructor 'Ortiz, Sam' -Id 'L2'
+                                }
+
+                                It 'FORM_SOLO_PAIR: offered as wingman to a solo lead, the formation solo fails and the dual ride passes' {
+                                                $lead = New-TestStudent -Name 'Lead, Lou' -FormSyllabus -Done $script:SoloReady
+                                                $wing = New-TestStudent -Name 'Wing, Wes' -FormSyllabus -Done $script:SoloReady
+                                                $leadRow = New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1' -Student $lead -Mission (Find-SyllabusMission -Student $lead -Mission 'FF5201')
+                                                $wingRow = New-TestRow -ETD '2026-03-03 08:10' -Instructor 'Ortiz, Sam' -Id 'W1'
+                                                $r = Invoke-HR -Student $wing -Sortie $wingRow -Schedule @($leadRow, $wingRow) -Students @($lead, $wing) -IsWingCandidate -FormPartnerRow $leadRow -Explain
+                                                $v = Get-EvtViol $r 'FF5201' 'FORM_SOLO_PAIR'
+                                                $v.Message | Should -Be "No IP in either jet: FF5201 is a formation solo, and so is Lead, Lou's FF5201 on the 0800 line. A formation needs an IP in at least one jet."
+                                                $v.Severity | Should -Be 'Hard'
+                                                $v.Mission | Should -Be 'FF5201'
+                                                (Get-EvtResult $r 'FF5201').Passed | Should -BeFalse
+                                                (Get-EvtResult $r 'FF5101').Passed | Should -BeTrue
+                                                (Get-EvtResult $r 'FF5101').Formation.Partner.Mission | Should -Be 'FF5201'
+                                                (Get-EvtResult $r 'FF5101').Formation.PartnerName | Should -Be 'Lead, Lou'
+                                                $r.Passed | Should -BeTrue
+                                }
+
+                                It 'FORM_SOLO_PAIR on both lines when two formation solos are paired by hand (WingOfLineId)' {
+                                                $lead = New-TestStudent -Name 'Lead, Lou' -FormSyllabus -Done $script:SoloReady
+                                                $wing = New-TestStudent -Name 'Wing, Wes' -FormSyllabus -Done $script:SoloReady
+                                                $leadRow = New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1' -Student 'Lead, Lou' -Mission 'FF5201'
+                                                $wingRow = New-TestRow -ETD '2026-03-03 08:10' -Instructor 'Ortiz, Sam' -Id 'W1' -Student 'Wing, Wes' -Mission 'FF5201' -WingOfLineId 'L1'
+                                                $rows = @($leadRow, $wingRow)
+                                                $w = Invoke-HR -Student $wing -Sortie $wingRow -Schedule $rows -Students @($lead, $wing) -Mission 'FF5201' -IsWingCandidate -Explain
+                                                (Get-EvtViol $w 'FF5201' 'FORM_SOLO_PAIR').Message | Should -Be "No IP in either jet: FF5201 is a formation solo, and so is Lead, Lou's FF5201 on the 0800 line. A formation needs an IP in at least one jet."
+                                                $w.Passed | Should -BeFalse
+                                                $l = Invoke-HR -Student $lead -Sortie $leadRow -Schedule $rows -Students @($lead, $wing) -Mission 'FF5201' -Explain
+                                                (Get-EvtViol $l 'FF5201' 'FORM_SOLO_PAIR').Message | Should -Be "No IP in either jet: FF5201 is a formation solo, and so is Wing, Wes's FF5201 on the 0810 line. A formation needs an IP in at least one jet."
+                                                $l.Passed | Should -BeFalse
+
+                                                # No mission on the wing line: each of its rides is checked, and the dual ride passes
+                                                $wingRow.Mission = $null
+                                                $auto = Invoke-HR -Student $wing -Sortie $wingRow -Schedule $rows -Students @($lead, $wing) -IsWingCandidate -Explain
+                                                (Get-EvtViol $auto 'FF5201' 'FORM_SOLO_PAIR') | Should -Not -BeNullOrEmpty
+                                                (Get-EvtResult $auto 'FF5101').Passed | Should -BeTrue
+
+                                                # No mission on the lead line: the lead's first formation ride (FF5201 here) is the one counted
+                                                $leadRow.Mission = $null
+                                                $autoLead = Invoke-HR -Student $wing -Sortie $wingRow -Schedule $rows -Students @($lead, $wing) -Mission 'FF5201' -IsWingCandidate -Explain
+                                                (Get-EvtViol $autoLead 'FF5201' 'FORM_SOLO_PAIR').Message | Should -BeLike "*so is Lead, Lou's FF5201 on the 0800 line*"
+                                }
+
+                                It 'a formation solo can fly with a lead who flies with an IP' {
+                                                $lead = New-TestStudent -Name 'Lead, Lou' -FormSyllabus -Done $script:SoloReady
+                                                $wing = New-TestStudent -Name 'Wing, Wes' -FormSyllabus -Done $script:SoloReady
+                                                $leadRow = New-TestRow -ETD '2026-03-03 08:00' -Instructor 'Jones, Bob' -Id 'L1' -Student 'Lead, Lou' -Mission 'FF5101'
+                                                $wingRow = New-TestRow -ETD '2026-03-03 08:10' -Instructor 'Ortiz, Sam' -Id 'W1' -Student 'Wing, Wes' -Mission 'FF5201' -WingOfLineId 'L1'
+                                                $w = Invoke-HR -Student $wing -Sortie $wingRow -Schedule @($leadRow, $wingRow) -Students @($lead, $wing) -Mission 'FF5201' -IsWingCandidate -Explain
+                                                (Get-EvtViol $w 'FF5201' 'FORM_SOLO_PAIR') | Should -BeNullOrEmpty
+                                                (Get-EvtResult $w 'FF5201').Passed | Should -BeTrue
+                                }
+
+                                It 'a solo lead only counts wingmen who fly with an IP' {
+                                                $lead = New-TestStudent -Name 'Lead, Lou' -FormSyllabus -Done $script:SoloReady
+                                                $soloOnly = New-TestStudent -Name 'Solo, Sal' -FormSyllabus -Done $script:SoloOnly
+                                                $single = New-TestStudent -Name 'Single, Sid' -Done 'FI3101|2026-02-20 08:00'
+                                                $rows = @($script:FLead, $script:FOpen)
+
+                                                $r = Invoke-HR -Student $lead -Sortie $script:FLead -Schedule $rows -Students @($lead, $soloOnly, $single) -Mission 'FF5201'
+                                                $v = Get-EvtViol $r 'FF5201' 'FORM_PREFER_SINGLE'
+                                                $v.Message | Should -Be 'No other student is up for a formation ride with an IP (FF5201 is a formation solo, so the other jet needs one), and another student can fly single-ship here instead'
+                                                $v.Severity | Should -Be 'Advisory'
+                                                $r.Passed | Should -BeFalse
+
+                                                # With nobody to fly single-ship either: Direct Support (an IP flies the other jet)
+                                                $ds = Invoke-HR -Student $lead -Sortie $script:FLead -Schedule $rows -Students @($lead, $soloOnly) -Mission 'FF5201'
+                                                $ds.Passed | Should -BeTrue
+                                                @((Get-EvtResult $ds 'FF5201').Notes) | Should -Contain 'Direct Support Required'
+
+                                                # On FF5101 (with an IP) the solo-only student is a wingman: no flag, and the partner counts
+                                                $dual = Invoke-HR -Student $lead -Sortie $script:FLead -Schedule $rows -Students @($lead, $soloOnly, $single) -Mission 'FF5101'
+                                                $er = Get-EvtResult $dual 'FF5101'
+                                                $er.Passed | Should -BeTrue
+                                                @($er.Violations).Count | Should -Be 0
+                                                @($er.Formation.Candidates | ForEach-Object { "$($_.Student)|$($_.Mission.Mission)" }) | Should -Be @('Solo, Sal|FF5201')
+                                                $er.Formation.Partner | Should -BeNullOrEmpty
+                                }
+
+                                It 'the formation context lists every formation ride, and who flies one with an IP' {
+                                                $lead = New-TestStudent -Name 'Lead, Lou' -FormSyllabus -Done $script:SoloReady
+                                                $soloOnly = New-TestStudent -Name 'Solo, Sal' -FormSyllabus -Done $script:SoloOnly
+                                                $ctx = Get-FormationLineContext -Sortie $script:FLead -Schedule @($script:FLead, $script:FOpen) -Students @($lead, $soloOnly)
+                                                $ctx.FormCapable.Contains('Solo, Sal') | Should -BeTrue
+                                                $ctx.FormDualCapable.Contains('Solo, Sal') | Should -BeFalse
+                                                $ctx.FormDualCapable.Contains('Lead, Lou') | Should -BeTrue
+                                                @($ctx.FormRides | ForEach-Object { "$($_.Student)|$($_.Mission.Mission)|$($_.Solo)" }) | Should -Be @('Lead, Lou|FF5201|True', 'Lead, Lou|FF5101|False', 'Solo, Sal|FF5201|True')
+                                }
+
+                                It 'Select-WingEventResult takes the ride in the lead''s phase first, else the first ride that passes' {
+                                                $aa = New-TestStudent -Name 'Air, Al' -FormSyllabus -Done $script:AAReady
+                                                $r = Invoke-HR -Student $aa -Sortie $script:FOpen -Students @($aa) -IsWingCandidate -Explain
+                                                @($r.EventResults | ForEach-Object { $_.Mission }) | Should -Be @('FF5102', 'AA5001')
+                                                (Select-WingEventResult -Hard $r -LeadPhase 'AA').Mission | Should -Be 'AA5001'
+                                                (Select-WingEventResult -Hard $r -LeadPhase 'FF').Mission | Should -Be 'FF5102'
+                                                (Select-WingEventResult -Hard $r -LeadPhase 'FT').Mission | Should -Be 'FF5102'
+                                }
+                }
+
                 Context 'solo flight notes' {
                                 BeforeAll {
                                                 $script:SoloDone = @('FI3101|2026-02-23 08:00', 'FT5001|2026-02-24 08:00|Jones, Bob', 'FT5102|2026-02-25 08:00|Jones, Bob')
@@ -1425,7 +1539,7 @@ Describe 'Test-HardRules' {
 
                                                 $full = Invoke-HR -Student $s -Sortie $row -Explain
                                                 Get-RuleCodes $full | Should -Be @('ON_HOLD', 'ABSENCE', 'EXP_IP', 'UNSAT_SIM')
-                                                (Get-Viol $full 'EXP_IP').Message | Should -Be "CAP student needs an experienced IP (Lee, Ann isn't)"
+                                                (Get-Viol $full 'EXP_IP').Message | Should -Be "CAP student, and Lee, Ann isn't marked as an experienced IP (CAP students need one)"
                                                 Get-MissionNames @($full.EventResults | ForEach-Object { $_.Event }) | Should -Be @('FT5001')
                                                 $full.Passed | Should -BeFalse
                                 }
@@ -1459,7 +1573,7 @@ Describe 'Test-HardRules' {
                                                                 @($r.EventResults | ForEach-Object { $_.Mission }) | Should -Be @('FF5201', 'FT5190')
                                                                 (Get-EvtResult $r 'FF5201').Passed | Should -BeTrue
                                                                 (Get-EvtResult $r 'FT5190').Passed | Should -BeFalse
-                                                                (Get-EvtViol $r 'FT5190' 'CHECK_NEEDS_CHECK_IP').Message | Should -Be "Checkride needs a Check IP (Ortiz, Sam isn't)"
+                                                                (Get-EvtViol $r 'FT5190' 'CHECK_NEEDS_CHECK_IP').Message | Should -Be "FT5190 is a checkride, and Ortiz, Sam isn't a check pilot"
                                                                 Get-MissionNames $r.PassedEvents | Should -Be @('FF5201')
                                                                 $r.Passed | Should -BeTrue
                                                 }
@@ -1487,7 +1601,7 @@ Describe 'Test-HardRules' {
                                                 $s.Syllabus[3].IsComplete = 'FALSE'
                                                 $r = Invoke-HR -Student $s -Sortie (New-TestRow -ETD '2026-03-03 09:00' -Instructor 'Jones, Bob') -Explain
                                                 Get-RuleCodes $r | Should -Be @('CAP_SINGLE_TURN', 'TURN_TIME')
-                                                (Get-Viol $r 'CAP_SINGLE_TURN').Message | Should -Be 'CAP student already flies today (0730 FT5001)'
+                                                (Get-Viol $r 'CAP_SINGLE_TURN').Message | Should -Be 'CAP student who already flies today (0730 FT5001); CAP students fly once a day'
                                                 (Get-Viol $r 'TURN_TIME').Message | Should -Be 'Turn time 1.5 hr < 3.25 hr minimum (vs 0730 FT5001)'
                                                 Get-MissionNames $r.PassedEvents | Should -Be @('FT5102')
 
@@ -1622,6 +1736,90 @@ Describe 'SoftRules -Detailed' {
                                 (Get-Soft -Student $s -Mission 'FT5102').Reasons['Sim Debt (flight)'] | Should -Be 'Sim Debt 2.3, flight adds to it'
                                 $s = New-TestStudent -Name 'B' -SimDebt -0.25
                                 (Get-Soft -Student $s -SortieType 'OFT' -Mission 'FE3102').Reasons['Sim Debt (sim)'] | Should -Be 'Sim credit 0.2, sim adds to it'
+                }
+
+                Context 'formation pairs (Level gap and AA vs FF)' {
+                                BeforeAll {
+                                                function Get-FormSoft {
+                                                                param ($Student, [string]$Mission, $Formation, $Weights = $script:W)
+                                                                $row = New-TestRow -ETD '2026-03-03 10:00' -Instructor 'Jones, Bob'
+                                                                $row.Mission = Find-SyllabusMission -Student $Student -Mission $Mission
+                                                                return (SoftRules -Student $Student -Config $Weights -Sortie $row -Instructors $script:IPs -Detailed -Formation $Formation)
+                                                }
+                                                function New-Partner {
+                                                                param ($Mission, [string]$Name)
+                                                                return [PSCustomObject]@{ Partner = $Mission; PartnerName = $Name; PartnerEtd = '2026-03-03 10:10:00'; Candidates = @() }
+                                                }
+                                                $script:Low = New-TestStudent -Name 'Low, Lu' -FormSyllabus -Done 'FI3101|2026-02-20 08:00'
+                                                $script:High = New-TestStudent -Name 'High, Hy' -FormSyllabus -Done $script:SoloReady
+                                                $script:Air = New-TestStudent -Name 'Air, Al' -FormSyllabus -Done $script:AAReady
+                                                $script:FF5007 = Find-SyllabusMission -Student $script:Low -Mission 'FF5007'
+                                                $script:FF5101 = Find-SyllabusMission -Student $script:High -Mission 'FF5101'
+                                                $script:AA5001 = Find-SyllabusMission -Student $script:Air -Mission 'AA5001'
+                                }
+
+                                It 'the Level gap costs points either way round, and on both lines (LevelDifference 2)' {
+                                                $low = Get-FormSoft $script:Low 'FF5007' (New-Partner $script:FF5101 'High, Hy')
+                                                $high = Get-FormSoft $script:High 'FF5101' (New-Partner $script:FF5007 'Low, Lu')
+                                                $low.Breakdown['Formation Level Gap'] | Should -Be -4
+                                                $high.Breakdown['Formation Level Gap'] | Should -Be -4
+                                                $low.Reasons['Formation Level Gap'] | Should -Be "Flies with High, Hy's FF5101: formation levels 7 and 9, 2 apart"
+                                                $high.Reasons['Formation Level Gap'] | Should -Be "Flies with Low, Lu's FF5007: formation levels 9 and 7, 2 apart"
+                                                $low.Breakdown.Contains('AA vs FF') | Should -BeFalse
+                                }
+
+                                It 'the Level gap is a penalty whatever the sign of LevelDifference' {
+                                                $w = New-TestSoftWeights
+                                                $w.LevelDifference = -10
+                                                (Get-FormSoft $script:High 'FF5101' (New-Partner $script:FF5007 'Low, Lu') -Weights $w).Breakdown['Formation Level Gap'] | Should -Be -20
+                                                (Get-FormSoft $script:Low 'FF5007' (New-Partner $script:FF5101 'High, Hy') -Weights $w).Breakdown['Formation Level Gap'] | Should -Be -20
+                                                # The same level costs nothing
+                                                $same = Get-FormSoft $script:High 'FF5101' (New-Partner $script:FF5101 'Twin, Tia')
+                                                $same.Breakdown.Contains('Formation Level Gap') | Should -BeFalse
+                                }
+
+                                It 'an Airmanship ride with a Formation ride costs AAvFF: -50 with no AAvFF column, always a penalty' {
+                                                $aa = Get-FormSoft $script:Air 'AA5001' (New-Partner $script:FF5101 'High, Hy')
+                                                $aa.Breakdown['AA vs FF'] | Should -Be -50
+                                                $aa.Reasons['AA vs FF'] | Should -Be "Airmanship ride AA5001 flying with High, Hy's Formation ride FF5101"
+                                                $aa.Breakdown['Formation Level Gap'] | Should -Be -20
+                                                $ff = Get-FormSoft $script:High 'FF5101' (New-Partner $script:AA5001 'Air, Al')
+                                                $ff.Breakdown['AA vs FF'] | Should -Be -50
+                                                $ff.Reasons['AA vs FF'] | Should -Be "Formation ride FF5101 flying with Air, Al's Airmanship ride AA5001"
+
+                                                $w = New-TestSoftWeights
+                                                $w | Add-Member -MemberType NoteProperty -Name 'AAvFF' -Value -80
+                                                (Get-FormSoft $script:Air 'AA5001' (New-Partner $script:FF5101 'High, Hy') -Weights $w).Breakdown['AA vs FF'] | Should -Be -80
+                                                $w.AAvFF = 30
+                                                (Get-FormSoft $script:Air 'AA5001' (New-Partner $script:FF5101 'High, Hy') -Weights $w).Breakdown['AA vs FF'] | Should -Be -30
+                                }
+
+                                It 'a lead with no wingman yet counts the ride another student could fly that costs least' {
+                                                $twin = New-TestStudent -Name 'Twin, Tia' -FormSyllabus -Done $script:AAReady
+                                                $ffRide = [PSCustomObject]@{ Student = 'High, Hy'; Mission = $script:FF5101; Solo = $false }
+                                                $aaRide = [PSCustomObject]@{ Student = 'Twin, Tia'; Mission = (Find-SyllabusMission -Student $twin -Mission 'AA5001'); Solo = $false }
+                                                $both = [PSCustomObject]@{ Partner = $null; PartnerName = ''; PartnerEtd = $null; Candidates = @($ffRide, $aaRide) }
+                                                $r = Get-FormSoft $script:Air 'AA5001' $both
+                                                $r.Breakdown.Contains('AA vs FF') | Should -BeFalse
+                                                $r.Breakdown.Contains('Formation Level Gap') | Should -BeFalse
+
+                                                $onlyFF = [PSCustomObject]@{ Partner = $null; PartnerName = ''; PartnerEtd = $null; Candidates = @($ffRide) }
+                                                $r2 = Get-FormSoft $script:Air 'AA5001' $onlyFF
+                                                $r2.Breakdown['AA vs FF'] | Should -Be -50
+                                                $r2.Reasons['AA vs FF'] | Should -Be "No Airmanship partner available: Airmanship ride AA5001 would fly with High, Hy's Formation ride FF5101"
+                                                $r2.Breakdown['Formation Level Gap'] | Should -Be -20
+                                                $r2.Reasons['Formation Level Gap'] | Should -Be "Closest formation partner available is High, Hy's FF5101: formation levels 19 and 9, 10 apart"
+                                }
+
+                                It 'adds nothing without -Formation, or for a ride that is not a formation ride' {
+                                                $plain = Get-FormSoft $script:Air 'AA5001' $null
+                                                $plain.Breakdown.Contains('AA vs FF') | Should -BeFalse
+                                                $plain.Breakdown.Contains('Formation Level Gap') | Should -BeFalse
+                                                $s = New-TestStudent -Name 'Smith, John' -Done 'FI3101|2026-03-02 08:00'
+                                                $ft = Get-FormSoft $s 'FT5001' (New-Partner $script:AA5001 'Air, Al')
+                                                $ft.Breakdown.Contains('AA vs FF') | Should -BeFalse
+                                                $ft.Breakdown.Contains('Formation Level Gap') | Should -BeFalse
+                                }
                 }
 
                 Context 'strings and counters' {

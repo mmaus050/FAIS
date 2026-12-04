@@ -2,7 +2,9 @@
 #             Contains all functions that run the logic for the scheduling
 # Test-HardRules          (every hard rule, with a reason for each failure)
 # SoftRules               (score for one student on one event on one line)
-# Get-FormationLineContext / Get-LinkedReturnRow
+# Get-FormationLineContext / Get-LinkedReturnRow / Get-PairedLeadRow
+# Formation pairs: Test-IsFormSoloEvent / Get-MissionLevel / Format-FormationRide / Get-FormationPairPoints
+#                  Get-FormationPartnerRides / Resolve-FormationPartnerMission / Select-WingEventResult
 # Process-HardcodedSortie (pinned / hardcoded lines)
 # Pair-FormationWingman   (wingman or direct support for a formation lead)
 # Schedule-ReturnLeg      (O&B second leg)
@@ -83,6 +85,52 @@ function Get-ShortIPName {
                 return $base
 }
 
+# How a syllabus event Type reads in a rule reason: 'single-ship ride', 'solo', 'OFT sim'...
+function Get-EventTypeWord {
+                param ([string]$Type)
+
+                $t = ([string]$Type).Trim()
+                switch ($t) {
+                                'Single' { return 'single-ship ride' }
+                                'SingleSolo' { return 'solo' }
+                                'Formation' { return 'formation ride' }
+                                'FormSolo' { return 'formation solo' }
+                                'Both' { return 'single-ship or formation ride' }
+                                'IFT' { return 'IFT sim' }
+                                'OFT' { return 'OFT sim' }
+                }
+                if ($t -eq '') { return 'event' }
+                return $t
+}
+
+# 'a' or 'an' for the word that follows: 'an OFT sim', 'a Day Local line', 'an O&B line'
+function Get-AOrAn {
+                param ([string]$Word)
+
+                if (([string]$Word).Trim() -match '^[aeiou]') { return 'an' }
+                return 'a'
+}
+
+# Prereqs still to fly: 'FT5001 has to be done first' / 'FT5104, FN3201 have to be done first'
+function Format-MissingPrereqs {
+                param ([string[]]$Missing)
+
+                $verb = if (@($Missing).Count -eq 1) { 'has' } else { 'have' }
+                return ("{0} {1} to be done first" -f (@($Missing) -join ', '), $verb)
+}
+
+# RETURN_LINE's reason (the board gives the same one)
+function Get-ReturnLineMessage {
+                return 'Return leg of an O&B: the student on the O&B flies it back, so it is never filled on its own'
+}
+
+# Why an O&B can't start with -Mission: nothing is left to fly home
+function Get-NoSecondLegMessage {
+                param ([string]$Mission)
+
+                return "An O&B takes two rides, and after $Mission there is no ride left for the return leg"
+}
+
 
 # =================================================================================
 #  CONTEXT LOOKUPS
@@ -134,6 +182,9 @@ function Get-LinkedReturnRow {
 
 # Open live-fly lines a formation lead could take a wingman / DS from, and which
 # other students could fly Form or single-ship events on this line.
+#   FormCapable     names with any formation ride (FormSolo included)
+#   FormDualCapable names with a formation ride flown with an IP (not FormSolo)
+#   FormRides       every formation ride: {Student; Mission (syllabus row); Solo}
 function Get-FormationLineContext {
                 param (
                                 $Sortie,
@@ -155,20 +206,29 @@ function Get-FormationLineContext {
                 }
 
                 $formCapable = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                $dualCapable = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
                 $singleCapable = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                $rides = New-Object System.Collections.Generic.List[object]
                 foreach ($s in @($Students)) {
                                 if ([string]::IsNullOrWhiteSpace([string]$s.Name)) { continue }
                                 foreach ($evt in @(Get-ValidOptedEvents -Student $s -Sortie $Sortie)) {
                                                 $t = [string]$evt.Type
-                                                if ($t -like '*Form*') { [void]$formCapable.Add([string]$s.Name) }
+                                                if ($t -like '*Form*') {
+                                                                $solo = Test-IsFormSoloEvent $evt
+                                                                [void]$formCapable.Add([string]$s.Name)
+                                                                if (-not $solo) { [void]$dualCapable.Add([string]$s.Name) }
+                                                                $rides.Add([PSCustomObject]@{ Student = [string]$s.Name; Mission = $evt; Solo = $solo })
+                                                }
                                                 elseif ($t -eq 'Single' -or $t -eq 'SingleSolo') { [void]$singleCapable.Add([string]$s.Name) }
                                 }
                 }
 
                 return [PSCustomObject]@{
-                                OpenWingLines = $open.ToArray()
-                                FormCapable   = $formCapable
-                                SingleCapable = $singleCapable
+                                OpenWingLines   = $open.ToArray()
+                                FormCapable     = $formCapable
+                                FormDualCapable = $dualCapable
+                                FormRides       = $rides.ToArray()
+                                SingleCapable   = $singleCapable
                 }
 }
 
@@ -206,11 +266,145 @@ function Test-IsPairedWing {
                 return $false
 }
 
+# The lead line this line is paired to as wingman (WingOfLineId), or $null.
+# Only counts when both lines can fly formation (OFT / IFT / O&B lines never can).
+function Get-PairedLeadRow {
+                param ($Sortie, [array]$Schedule)
+
+                $leadId = [string](Get-OptionalProperty $Sortie 'WingOfLineId' '')
+                if ($leadId -eq '' -or -not (Test-IsWingCapableType ([string]$Sortie.SortieType))) { return $null }
+                foreach ($r in $Schedule) {
+                                if ([string](Get-OptionalProperty $r 'BoardLineId' '') -ne $leadId) { continue }
+                                if (Test-IsWingCapableType ([string]$r.SortieType)) { return $r }
+                                return $null
+                }
+                return $null
+}
+
 function Test-SetHasOther {
                 param ($Set, [string]$Self)
 
                 foreach ($n in $Set) { if ($n -ine $Self) { return $true } }
                 return $false
+}
+
+
+# =================================================================================
+#  FORMATION PAIRS
+#  Two jets fly a formation. A formation solo (syllabus Type FormSolo) has no IP in its
+#  jet, so two of them can never fly together. Airmanship (AA) and Formation (FF) rides
+#  fly different profiles, and so do rides far apart in formation Level: both cost points
+#  (Get-FormationPairPoints), on both lines of the pair.
+# =================================================================================
+
+# True for a formation ride the student flies solo (no IP in that jet)
+function Test-IsFormSoloEvent {
+                param ($Mission)
+
+                $t = [string](Get-OptionalProperty $Mission 'Type' '')
+                return ($t -like '*Form*' -and $t -like '*Solo*')
+}
+
+# A syllabus event's formation Level as a number, $null when it is blank or not a number
+function Get-MissionLevel {
+                param ($Mission)
+
+                $raw = Get-OptionalProperty $Mission 'Level' $null
+                if ($null -eq $raw -or [string]$raw -eq '') { return $null }
+                $n = 0.0
+                if ([double]::TryParse(([string]$raw).Trim(), [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$n)) { return $n }
+                return $null
+}
+
+# 'Airmanship ride AA5003', 'Formation ride FF5101', or 'ride FT5001'
+function Format-FormationRide {
+                param ($Mission)
+
+                $name = Get-NameText $Mission
+                $cat = (Get-MissionCategory $name).Category
+                if ($cat -eq 'AA') { return "Airmanship ride $name" }
+                if ($cat -eq 'FF') { return "Formation ride $name" }
+                return "ride $name"
+}
+
+# What flying formation with -Partner costs -Mission (both are syllabus rows). Every value is 0 or less:
+#   Gap  the Level gap, either way round: -|LevelDifference| for each level apart (blank Levels: 0)
+#   Mix  AAvFF (default -50) when one ride is Airmanship (AA) and the other Formation (FF)
+# Also returns the two Levels and how far apart they are, for the reasons.
+function Get-FormationPairPoints {
+                param ($Mission, $Partner, $Config)
+
+                $out = [PSCustomObject]@{ Gap = 0.0; Mix = 0.0; Level = $null; PartnerLevel = $null; Apart = 0.0 }
+                if ($null -eq $Mission -or $null -eq $Partner) { return $out }
+                $out.Level = Get-MissionLevel $Mission
+                $out.PartnerLevel = Get-MissionLevel $Partner
+                if ($null -ne $out.Level -and $null -ne $out.PartnerLevel -and $out.Level -ne $out.PartnerLevel) {
+                                $out.Apart = [Math]::Abs($out.Level - $out.PartnerLevel)
+                                $out.Gap = -1 * [Math]::Abs((Get-Weight $Config 'LevelDifference' 0)) * $out.Apart
+                }
+                $mine = (Get-MissionCategory (Get-NameText $Mission)).Category
+                $theirs = (Get-MissionCategory (Get-NameText $Partner)).Category
+                if (($mine -eq 'AA' -and $theirs -eq 'FF') -or ($mine -eq 'FF' -and $theirs -eq 'AA')) {
+                                $out.Mix = -1 * [Math]::Abs((Get-Weight $Config 'AAvFF' -50))
+                }
+                return $out
+}
+
+# The formation rides other students could fly with this line's lead (from Get-FormationLineContext),
+# without the lead's own. -NeedDual leaves out formation solos (the lead is a solo itself, so the
+# other jet needs an IP). A context without ride details counts anyone who can fly formation.
+function Get-FormationPartnerRides {
+                param ($Context, [string]$Self, [switch]$NeedDual)
+
+                $rides = Get-OptionalProperty $Context 'FormRides' $null
+                if ($null -eq $rides) {
+                                return @(foreach ($n in @($Context.FormCapable)) {
+                                                if ([string]$n -ine $Self) { [PSCustomObject]@{ Student = [string]$n; Mission = $null; Solo = $false } }
+                                })
+                }
+                return @(foreach ($r in @($rides)) {
+                                if ([string]$r.Student -ieq $Self) { continue }
+                                if ($NeedDual -and $r.Solo) { continue }
+                                $r
+                })
+}
+
+# The ride the other jet of a formation flies: the partner line's event, looked up in its student's
+# syllabus when the line only has the name, or (auto) the first formation ride that student could fly
+# there. $null when there is no student or the ride can't be worked out.
+function Resolve-FormationPartnerMission {
+                param ($Row, [array]$Students)
+
+                if ($null -eq $Row) { return $null }
+                $m = $Row.Mission
+                if ($null -ne $m -and $m -isnot [string] -and $null -ne $m.PSObject.Properties['Type']) { return $m }
+                $who = $Row.Student
+                if (Test-IsSentinelStudent $who) { return $null }
+                $student = $null
+                if ($who -isnot [string] -and $null -ne $who.PSObject.Properties['Syllabus']) { $student = $who }
+                else { $student = Resolve-StudentByName -Students $Students -Name $who }
+                if ($null -eq $student) { return $null }
+                $name = Get-NameText $m
+                if ($name -ne '') { return (Find-SyllabusMission -Student $student -Mission $name) }
+                foreach ($evt in @(Get-ValidOptedEvents -Student $student -Sortie $Row)) {
+                                if ([string]$evt.Type -like '*Form*') { return $evt }
+                }
+                return $null
+}
+
+# The ride a wingman flies with a lead: the first formation ride that passes the hard rules there,
+# in syllabus order, taking one in the lead's phase (AA or FF) first so both jets fly the same kind
+# of ride. $null when no formation ride passes.
+function Select-WingEventResult {
+                param ($Hard, [string]$LeadPhase = '')
+
+                $first = $null
+                foreach ($er in @($Hard.EventResults)) {
+                                if (-not $er.Passed -or [string]$er.Event.Type -notlike '*Form*') { continue }
+                                if ($null -eq $first) { $first = $er }
+                                if ($LeadPhase -ne '' -and (Get-MissionCategory ([string]$er.Mission)).Category -eq $LeadPhase) { return $er }
+                }
+                return $first
 }
 
 
@@ -225,6 +419,10 @@ function Test-SetHasOther {
 # Without -Explain it stops at the first student-level failure (fast path for the
 # fill and for drag heat). With -Explain it evaluates every rule so the board can
 # list all of them.
+# Each reason says what about the student or the line breaks the rule, in plain words.
+# Each event result carries Formation for a formation ride: the other jet's ride (Partner),
+# or the rides other students could fly with it (Candidates), for SoftRules -Formation.
+# -FormPartnerRow: the lead line the wingman search is offering this line to.
 # =================================================================================
 function Test-HardRules {
                 param (
@@ -237,7 +435,8 @@ function Test-HardRules {
                                 $Mission,
                                 [switch]$IsWingCandidate,
                                 [switch]$Explain,
-                                [hashtable]$LineContext
+                                [hashtable]$LineContext,
+                                $FormPartnerRow
                 )
 
                 $violations = New-Object System.Collections.Generic.List[object]
@@ -257,7 +456,7 @@ function Test-HardRules {
                 $studentName = [string]$Student.Name
 
                 if ($null -eq $start) {
-                                $violations.Add((New-RuleViolation 'BAD_ETD' "Line has no valid ETD ('$($Sortie.ETD)')"))
+                                $violations.Add((New-RuleViolation 'BAD_ETD' "This line's ETD ('$($Sortie.ETD)') isn't a time FAIS can read"))
                                 return (New-HardRuleResult $violations $notes $eventResults)
                 }
 
@@ -277,13 +476,13 @@ function Test-HardRules {
                 # ---------------- O&B RETURN LINES ----------------
                 # Return legs are filled from their O&B, never on their own
                 if (Test-IsReturnSortieType $sortieType) {
-                                $violations.Add((New-RuleViolation 'RETURN_LINE' 'O&B Return lines are filled from their O&B'))
+                                $violations.Add((New-RuleViolation 'RETURN_LINE' (Get-ReturnLineMessage)))
                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                 }
 
                 # ---------------- HOLD STATUS ----------------
                 if (ConvertTo-FaisBool $Student.OnHold) {
-                                $violations.Add((New-RuleViolation 'ON_HOLD' 'Student is on hold'))
+                                $violations.Add((New-RuleViolation 'ON_HOLD' 'On hold (HOLD is checked for this student)'))
                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                 }
 
@@ -298,7 +497,7 @@ function Test-HardRules {
                                                 $sameDay = ($absence.StartTime.Date -eq $start.Date -and $absence.EndTime.Date -eq $start.Date)
                                                 $fmt = if ($sameDay) { 'HHmm' } else { 'dd MMM HHmm' }
                                                 $reason = if ([string]::IsNullOrWhiteSpace([string]$absence.Reason)) { '' } else { " ($($absence.Reason))" }
-                                                $violations.Add((New-RuleViolation 'ABSENCE' ("Unavailable {0}-{1}{2}; sortie window {3}-{4}" -f $absence.StartTime.ToString($fmt), $absence.EndTime.ToString($fmt), $reason, $windowStart.ToString('HHmm'), $windowEnd.ToString('HHmm'))))
+                                                $violations.Add((New-RuleViolation 'ABSENCE' ("Absent {0}-{1}{2}, and this line needs them {3}-{4} (1.5 hr before the ETD to 2.5 hr after)" -f $absence.StartTime.ToString($fmt), $absence.EndTime.ToString($fmt), $reason, $windowStart.ToString('HHmm'), $windowEnd.ToString('HHmm'))))
                                                 break
                                 }
                 }
@@ -308,14 +507,14 @@ function Test-HardRules {
                 $isCap = ConvertTo-FaisBool $Student.IsCap
                 $isIntl = ConvertTo-FaisBool $Student.IsInternational
                 if ($isCap -and $sortieType -like '*O&B*') {
-                                $violations.Add((New-RuleViolation 'CAP_OB' "CAP students can't fly O&Bs"))
+                                $violations.Add((New-RuleViolation 'CAP_OB' "CAP student, and CAP students don't fly O&Bs"))
                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                 }
                 # CAPsters single turn ONLY (flights)
                 if ($isCap -and -not $isSimLine) {
                                 $flights = @($today.Where({ -not $_.IsSim }))
                                 if ($flights.Count -ge 1) {
-                                                $violations.Add((New-RuleViolation 'CAP_SINGLE_TURN' ("CAP student already flies today ({0})" -f ((@($flights | ForEach-Object { Format-EventLabel $_.Start $_.Mission })) -join ', '))))
+                                                $violations.Add((New-RuleViolation 'CAP_SINGLE_TURN' ("CAP student who already flies today ({0}); CAP students fly once a day" -f ((@($flights | ForEach-Object { Format-EventLabel $_.Start $_.Mission })) -join ', '))))
                                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                                 }
                 }
@@ -323,11 +522,11 @@ function Test-HardRules {
                 # ---------------- TRIPLE TURN PREVENTION ----------------
                 $todayLabels = (@($today | ForEach-Object { Format-EventLabel $_.Start $_.Mission })) -join ', '
                 if ($today.Count -ge 2) {
-                                $violations.Add((New-RuleViolation 'TRIPLE_TURN' "Already has $($today.Count) events today ($todayLabels) - triple turn"))
+                                $violations.Add((New-RuleViolation 'TRIPLE_TURN' "Already has $($today.Count) events today ($todayLabels); a third in one day is not allowed"))
                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                 }
                 elseif ($isOB -and $today.Count -ge 1) {
-                                $violations.Add((New-RuleViolation 'OB_NOT_ONLY_EVENT' "O&B must be the day's only event (has $todayLabels)"))
+                                $violations.Add((New-RuleViolation 'OB_NOT_ONLY_EVENT' "Already has an event today ($todayLabels), and an O&B has to be the student's only event that day"))
                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                 }
 
@@ -353,7 +552,7 @@ function Test-HardRules {
                                 elseif ($tt -gt 9) {
                                                 $early = if ($evt.Start -lt $start) { $evt.Start } else { $start }
                                                 $late = if ($evt.Start -lt $start) { $start } else { $evt.Start }
-                                                $violations.Add((New-RuleViolation 'DUTY_DAY' ("Duty day: {0} hr between {1} and {2} events (> 9 hr max)" -f (Format-Hours $tt), $early.ToString('HHmm'), $late.ToString('HHmm'))))
+                                                $violations.Add((New-RuleViolation 'DUTY_DAY' ("Duty day too long: {0} hr from the {1} event to the {2} event (9 hr max)" -f (Format-Hours $tt), $early.ToString('HHmm'), $late.ToString('HHmm'))))
                                 }
 
                                 if ($null -ne $returnStart) {
@@ -368,7 +567,7 @@ function Test-HardRules {
                                                                 [void]$notes.Add('Return Leg: Night Flight Warning')
                                                 }
                                                 elseif ($rtt -gt 9) {
-                                                                $violations.Add((New-RuleViolation 'RETURN_DUTY_DAY' ("Return leg {0}: duty day {1} hr (> 9 hr max, vs {2})" -f $returnStart.ToString('HHmm'), (Format-Hours $rtt), $label)))
+                                                                $violations.Add((New-RuleViolation 'RETURN_DUTY_DAY' ("Duty day too long: the {0} return leg is {1} hr from the {2} (9 hr max)" -f $returnStart.ToString('HHmm'), (Format-Hours $rtt), $label)))
                                                 }
                                 }
                 }
@@ -381,7 +580,7 @@ function Test-HardRules {
                                 if ($last.Start.Date -eq $start.Date.AddDays(-1)) {
                                                 $rest = ($start - $last.Start).TotalHours
                                                 if ($rest -lt 15) {
-                                                                $violations.Add((New-RuleViolation 'CREW_REST' ("Crew rest {0} hr < 15 hr since {1}" -f (Format-Hours $rest), (Format-EventLabel $last.Start $last.Mission -WithDay))))
+                                                                $violations.Add((New-RuleViolation 'CREW_REST' ("Only {0} hr since their last event the day before ({1}); crew rest needs 15 hr" -f (Format-Hours $rest), (Format-EventLabel $last.Start $last.Mission -WithDay))))
                                                 }
                                 }
                 }
@@ -395,7 +594,7 @@ function Test-HardRules {
                                 if ($laterToday.Count -eq 0 -and $next.Start.Date -eq $start.Date.AddDays(1)) {
                                                 $rest = ($next.Start - $dayEnd).TotalHours
                                                 if ($rest -lt 15) {
-                                                                $violations.Add((New-RuleViolation 'CREW_REST_NEXT' ("Crew rest {0} hr < 15 hr before {1}" -f (Format-Hours $rest), (Format-EventLabel $next.Start $next.Mission -WithDay))))
+                                                                $violations.Add((New-RuleViolation 'CREW_REST_NEXT' ("Only {0} hr before their first event the next day ({1}); crew rest needs 15 hr" -f (Format-Hours $rest), (Format-EventLabel $next.Start $next.Mission -WithDay))))
                                                 }
                                 }
                 }
@@ -405,7 +604,9 @@ function Test-HardRules {
                 if (($isCap -or $isIntl) -and ($isDayLocal -or $sortieType -like '*O&B*')) {
                                 if (-not (ConvertTo-FaisBool $ip.IsExperienced)) {
                                                 $who = if ($isCap) { 'CAP' } else { 'International' }
-                                                $violations.Add((New-RuleViolation 'EXP_IP' "$who student needs an experienced IP ($ipBase isn't)"))
+                                                $whoPlural = if ($isCap) { 'CAP students' } else { 'international students' }
+                                                $expText = if ($ipBase -eq '' -or $ipBase -eq 'NEED IP') { "this line has no IP yet ($whoPlural need an experienced one)" } else { "$ipBase isn't marked as an experienced IP ($whoPlural need one)" }
+                                                $violations.Add((New-RuleViolation 'EXP_IP' "$who student, and $expText"))
                                                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
                                 }
                 }
@@ -414,10 +615,10 @@ function Test-HardRules {
                 # Cleared on the student once a line that cleans it up is filled (Clear-CleanedUnsat)
                 if ((ConvertTo-FaisBool $Student.UnsatSim) -and ($isDayLocal -or $sortieType -like '*O&B*')) {
                                 $need = if ((Get-UnsatSimKind $Student) -eq 'IFT') { 'an OFT or IFT' } else { 'an OFT' }
-                                $violations.Add((New-RuleViolation 'UNSAT_SIM' "Unsat sim on record - no Day Local/O&B until a re-sim in $need"))
+                                $violations.Add((New-RuleViolation 'UNSAT_SIM' "Last sim was unsatisfactory: no flights until a re-sim in $need"))
                 }
                 if ((ConvertTo-FaisBool $Student.UnsatFlight) -and $isSimLine) {
-                                $violations.Add((New-RuleViolation 'UNSAT_FLIGHT' 'Unsat flight on record - no OFT/IFT until re-fly'))
+                                $violations.Add((New-RuleViolation 'UNSAT_FLIGHT' 'Last flight was unsatisfactory: no sims until they fly again'))
                 }
                 if (& $stop) { return (New-HardRuleResult $violations $notes $eventResults) }
 
@@ -441,10 +642,10 @@ function Test-HardRules {
                                                                 # else is about this line (wrong type, pinned elsewhere, no O&B second leg)
                                                                 $notOpted = Get-NotOptedReason -Student $Student -Mission $explicit
                                                                 if ($notOpted -ne '') {
-                                                                                $explicitIneligible = New-RuleViolation 'NOT_OPTED' ("Not opted for {0}: {1}" -f $explicit.Mission, $notOpted) -Mission ([string]$explicit.Mission)
+                                                                                $explicitIneligible = New-RuleViolation 'NOT_OPTED' $notOpted -Mission ([string]$explicit.Mission)
                                                                 }
                                                                 else {
-                                                                                $explicitIneligible = New-RuleViolation 'MISSION_NOT_ELIGIBLE' ("{0} isn't eligible here ({1})" -f $explicit.Mission, (Get-IneligibleReason -Student $Student -Mission $explicit -Sortie $Sortie)) -Mission ([string]$explicit.Mission)
+                                                                                $explicitIneligible = New-RuleViolation 'MISSION_NOT_ELIGIBLE' (Get-IneligibleReason -Student $Student -Mission $explicit -Sortie $Sortie) -Mission ([string]$explicit.Mission)
                                                                 }
                                                 }
                                 }
@@ -461,22 +662,42 @@ function Test-HardRules {
                 # A wingman the board already paired to this line satisfies the formation-lead checks
                 $pinnedWing = if ($IsWingCandidate) { $null } else { Get-PinnedWingRow -Sortie $Sortie -Schedule $Schedule }
 
+                # The line this one flies formation with: the lead the wingman search is offering it to,
+                # the lead the board paired it to as wingman, or the wingman paired to it as lead. Its ride
+                # is only looked up when this line has a formation ride to test.
+                $partnerRow = $FormPartnerRow
+                if ($null -eq $partnerRow) {
+                                if ($IsWingCandidate) { $partnerRow = Get-PairedLeadRow -Sortie $Sortie -Schedule $Schedule }
+                                else { $partnerRow = $pinnedWing }
+                }
+                $partnerMission = $null
+                $partnerName = ''
+                if ($null -ne $partnerRow) {
+                                $anyForm = $false
+                                foreach ($e in $eventsToTest) { if ([string]$e.Type -like '*Form*') { $anyForm = $true; break } }
+                                if ($anyForm) {
+                                                $partnerName = Get-NameText $partnerRow.Student
+                                                $partnerMission = Resolve-FormationPartnerMission -Row $partnerRow -Students $Students
+                                }
+                }
+
                 foreach ($evt in $eventsToTest) {
                                 $ev = New-Object System.Collections.Generic.List[object]
                                 $en = New-Object System.Collections.Generic.List[string]
                                 $mName = ([string]$evt.Mission).Trim()
                                 $mType = ([string]$evt.Type).Trim()
                                 $mIsCheck = ConvertTo-FaisBool $evt.IsCheck
+                                $formation = $null
 
                                 if ($null -ne $explicitIneligible) { $ev.Add($explicitIneligible) }
 
                                 # Formations are blocked from O&Bs (temporary rule)
                                 if ($mType -like '*Form*' -and $sortieType -like '*O&B*') {
-                                                $ev.Add((New-RuleViolation 'FORM_ON_OB' "Formation events can't be flown on an O&B" -Mission $mName))
+                                                $ev.Add((New-RuleViolation 'FORM_ON_OB' "$mName is a formation ride, and O&Bs are flown single-ship" -Mission $mName))
                                 }
                                 # Checkrides are blocked from O&Bs entirely
                                 if ($sortieType -like '*O&B*' -and $mIsCheck) {
-                                                $ev.Add((New-RuleViolation 'CHECK_ON_OB' "Checkrides can't be flown on an O&B" -Mission $mName))
+                                                $ev.Add((New-RuleViolation 'CHECK_ON_OB' "$mName is a checkride, and checkrides aren't flown on O&Bs" -Mission $mName))
                                 }
                                 # O&B second leg has to exist and can't be a checkride
                                 if ($isOB) {
@@ -485,10 +706,10 @@ function Test-HardRules {
                                                                 Where-Object { ([string]$_.Type).Trim() -in @('Single', 'Formation', 'Both') } |
                                                                 Sort-Object -Property { Get-SyllabusSortKey $_ })
                                                 if ($nextEvents.Count -eq 0) {
-                                                                $ev.Add((New-RuleViolation 'OB_NO_SECOND_LEG' "No flyable return-leg event after $mName" -Mission $mName))
+                                                                $ev.Add((New-RuleViolation 'OB_NO_SECOND_LEG' (Get-NoSecondLegMessage $mName) -Mission $mName))
                                                 }
                                                 elseif (ConvertTo-FaisBool $nextEvents[0].IsCheck) {
-                                                                $ev.Add((New-RuleViolation 'OB_RETURN_CHECK' "Return leg would be checkride $($nextEvents[0].Mission)" -Mission $mName))
+                                                                $ev.Add((New-RuleViolation 'OB_RETURN_CHECK' "The return leg would have to be $($nextEvents[0].Mission), a checkride, and checkrides aren't flown on O&Bs" -Mission $mName))
                                                 }
                                 }
 
@@ -497,34 +718,51 @@ function Test-HardRules {
                                                 foreach ($past in $completedReal) {
                                                                 if ($past.IsSim -or [string]::IsNullOrWhiteSpace($past.Instructor)) { continue }
                                                                 if ((Get-BaseName $past.Instructor) -ieq $ipBase -and $ipBase -ne '') {
-                                                                                $ev.Add((New-RuleViolation 'CHECK_SAME_IP' ("Evaluator {0} already flew with this student ({1} {2})" -f $ipBase, $past.Mission, $past.Start.ToString('dd MMM')) -Mission $mName))
+                                                                                $ev.Add((New-RuleViolation 'CHECK_SAME_IP' ("{0} is a checkride, and {1} already flew with this student ({2} {3}); a checkride needs an IP who hasn't" -f $mName, $ipBase, $past.Mission, $past.Start.ToString('dd MMM')) -Mission $mName))
                                                                                 break
                                                                 }
                                                 }
                                                 if (-not (ConvertTo-FaisBool $ip.IsCheck)) {
-                                                                $ev.Add((New-RuleViolation 'CHECK_NEEDS_CHECK_IP' "Checkride needs a Check IP ($ipBase isn't)" -Mission $mName))
+                                                                $who = if ($ipBase -eq '' -or $ipBase -eq 'NEED IP') { 'this line has no IP yet' } else { "$ipBase isn't a check pilot" }
+                                                                $ev.Add((New-RuleViolation 'CHECK_NEEDS_CHECK_IP' "$mName is a checkride, and $who" -Mission $mName))
                                                 }
+                                }
+
+                                # Two formation solos never fly together: neither jet would have an IP
+                                if ($mType -like '*Form*' -and $null -ne $partnerMission) {
+                                                if ((Test-IsFormSoloEvent $evt) -and (Test-IsFormSoloEvent $partnerMission)) {
+                                                                $whose = if ($partnerName -ne '') { "$partnerName's " } else { '' }
+                                                                $ev.Add((New-RuleViolation 'FORM_SOLO_PAIR' ("No IP in either jet: {0} is a formation solo, and so is {1}{2} on the {3} line. A formation needs an IP in at least one jet." -f $mName, $whose, (Get-NameText $partnerMission), (Format-EtdShort $partnerRow.ETD)) -Mission $mName))
+                                                }
+                                                $formation = [PSCustomObject]@{ Partner = $partnerMission; PartnerName = $partnerName; PartnerEtd = $partnerRow.ETD; Candidates = @() }
                                 }
 
                                 # Formation lead: needs an open line for a wingman / DS. If no other
                                 # student can fly Form here but one can fly single-ship, prefer single-ship.
-                                if ($mType -like '*Form*' -and -not $IsWingCandidate -and $null -eq $pinnedWing -and ($Explain -or -not (Test-AnyBlocking $ev))) {
+                                # A formation solo needs a wingman who flies with an IP.
+                                if ($mType -like '*Form*' -and -not $IsWingCandidate -and $null -eq $partnerRow -and ($Explain -or -not (Test-AnyBlocking $ev))) {
                                                 $ctx = $null
                                                 if ($null -ne $LineContext -and $LineContext.ContainsKey('Formation')) { $ctx = $LineContext['Formation'] }
                                                 else {
                                                                 $ctx = Get-FormationLineContext -Sortie $Sortie -Schedule $Schedule -Students $Students -FormLookAhead $FormLookAhead
                                                                 if ($null -ne $LineContext) { $LineContext['Formation'] = $ctx }
                                                 }
+                                                $isSolo = Test-IsFormSoloEvent $evt
+                                                $partners = @(Get-FormationPartnerRides -Context $ctx -Self $studentName -NeedDual:$isSolo)
                                                 if (@($ctx.OpenWingLines).Count -lt 1) {
-                                                                $ev.Add((New-RuleViolation 'FORM_NO_WING_LINE' ("No open Day Local line within {0} min for a wingman/DS" -f [int]$FormLookAhead) -Mission $mName))
+                                                                $ev.Add((New-RuleViolation 'FORM_NO_WING_LINE' ("{0} is a formation ride and needs a second jet, but no open Day Local line takes off within {1} min of this one" -f $mName, [int]$FormLookAhead) -Mission $mName))
                                                 }
-                                                elseif (-not (Test-SetHasOther $ctx.FormCapable $studentName)) {
+                                                elseif ($partners.Count -eq 0) {
                                                                 if (Test-SetHasOther $ctx.SingleCapable $studentName) {
-                                                                                $ev.Add((New-RuleViolation 'FORM_PREFER_SINGLE' 'No formation wingman available; another student can fly single-ship here' -Severity Advisory -Mission $mName))
+                                                                                $why = if ($isSolo) { "No other student is up for a formation ride with an IP ($mName is a formation solo, so the other jet needs one)" } else { 'No other student is up for a formation ride' }
+                                                                                $ev.Add((New-RuleViolation 'FORM_PREFER_SINGLE' "$why, and another student can fly single-ship here instead" -Severity Advisory -Mission $mName))
                                                                 }
                                                                 else {
                                                                                 [void]$en.Add('Direct Support Required')
                                                                 }
+                                                }
+                                                else {
+                                                                $formation = [PSCustomObject]@{ Partner = $null; PartnerName = ''; PartnerEtd = $null; Candidates = $partners }
                                                 }
                                 }
 
@@ -546,6 +784,7 @@ function Test-HardRules {
                                                 Passed     = (-not (Test-AnyBlocking $ev))
                                                 Violations = $ev.ToArray()
                                                 Notes      = $en.ToArray()
+                                                Formation  = $formation
                                 })
                 }
 
@@ -603,19 +842,20 @@ function Get-NoEligibleMessage {
                 param ($Student, $Sortie)
 
                 $sortieType = [string]$Sortie.SortieType
-                $label = if ([string]::IsNullOrWhiteSpace($sortieType)) { 'this line' } else { $sortieType }
+                $label = if ([string]::IsNullOrWhiteSpace($sortieType)) { 'this line' } else { "$(Get-AOrAn $sortieType) $sortieType line" }
                 $lineId = [string](Get-OptionalProperty $Sortie 'BoardLineId' '')
                 $reserved = @(Get-ReservedMissionNames -Student $Student -ExceptLineId $lineId)
                 $opted = @(Get-OptedEvents -SyllabusData $Student.Syllabus -ExcludeMissions $reserved | Sort-Object -Property { Get-SyllabusSortKey $_ })
-                if ($opted.Count -eq 0) { return "No eligible $label events (syllabus complete or waiting on reserved events)" }
+                if ($opted.Count -eq 0) { return 'Nothing left to schedule: the syllabus is done, or the next events are already on other lines' }
 
                 $types = Get-AllowedEventTypes $sortieType
                 $fits = @($opted | Where-Object { $null -ne $types -and ([string]$_.Type).Trim() -in $types })
                 if ($fits.Count -gt 0 -and (Test-IsOBSortieType $sortieType)) {
-                                return "No eligible $label events (no second O&B leg available after $($fits[0].Mission))"
+                                return (Get-NoSecondLegMessage ([string]$fits[0].Mission))
                 }
-                $nextList = (@($opted | Select-Object -First 3 | ForEach-Object { "$($_.Mission) $($_.Type)" })) -join ', '
-                return "No eligible $label events (next: $nextList)"
+                $next = @($opted | Select-Object -First 3 | ForEach-Object { "$($_.Mission) ($(Get-EventTypeWord ([string]$_.Type)))" })
+                $verb = if ($next.Count -eq 1) { 'is' } else { 'are' }
+                return ("Nothing they can fly on {0}: next up {1} {2}" -f $label, $verb, ($next -join ', '))
 }
 
 # Mission name (upper case) -> complete, for a student's whole syllabus
@@ -627,46 +867,51 @@ function Get-MissionDoneMap {
                 return $done
 }
 
-# Why a student isn't opted for an event ('' when they are): it is already complete, or a
-# prereq isn't complete yet (e.g. a sim whose prereq is the dollar ride).
+# Why a student can't fly an event yet ('' when they can): it is already complete, or a
+# prereq isn't complete yet (e.g. a sim whose prereq is the dollar ride). The whole reason:
+# 'FT5102 is already complete' / "Can't fly FE3102 yet: FT5001 has to be done first".
 # -DoneMap: a Get-MissionDoneMap result, when checking many events of one student.
 function Get-NotOptedReason {
                 param ($Student, $Mission, [hashtable]$DoneMap)
 
-                if (Test-MissionComplete $Mission) { return 'already complete' }
+                $name = ([string]$Mission.Mission).Trim()
+                if (Test-MissionComplete $Mission) { return "$name is already complete" }
                 $prereqText = [string]$Mission.Prereqs
                 if ($prereqText.Trim() -eq '0' -or [string]::IsNullOrWhiteSpace($prereqText)) { return '' }
                 $done = if ($null -ne $DoneMap) { $DoneMap } else { Get-MissionDoneMap $Student }
                 $missing = @($prereqText -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and -not $done[$_.ToUpperInvariant()] })
                 if ($missing.Count -eq 0) { return '' }
-                $verb = if ($missing.Count -eq 1) { "isn't" } else { "aren't" }
-                return "$($missing -join ', ') $verb complete yet"
+                return "Can't fly $name yet: $(Format-MissingPrereqs $missing)"
 }
 
-# Why one specific event can't go on this line
+# Why one specific event can't go on this line (the whole reason)
 function Get-IneligibleReason {
                 param ($Student, $Mission, $Sortie)
 
-                if (Test-MissionComplete $Mission) { return 'already complete' }
+                $name = ([string]$Mission.Mission).Trim()
+                if (Test-MissionComplete $Mission) { return "$name is already complete" }
 
                 $done = @{}
                 foreach ($m in @($Student.Syllabus)) { $done[([string]$m.Mission).Trim().ToUpperInvariant()] = (Test-MissionComplete $m) }
                 $prereqText = [string]$Mission.Prereqs
                 if ($prereqText.Trim() -ne '0' -and -not [string]::IsNullOrWhiteSpace($prereqText)) {
                                 $missing = @($prereqText -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and -not $done[$_.ToUpperInvariant()] })
-                                if ($missing.Count -gt 0) { return "prereq $($missing -join ', ') not complete" }
+                                if ($missing.Count -gt 0) { return "Can't fly $name yet: $(Format-MissingPrereqs $missing)" }
                 }
 
                 $lineId = [string](Get-OptionalProperty $Sortie 'BoardLineId' '')
                 $reserved = @(Get-ReservedMissionNames -Student $Student -ExceptLineId $lineId)
-                if ($reserved -contains [string]$Mission.Mission) { return 'already pinned on another line' }
+                if ($reserved -contains [string]$Mission.Mission) { return "$name is already on another of their lines" }
 
-                $types = Get-AllowedEventTypes ([string]$Sortie.SortieType)
+                $sortieType = [string]$Sortie.SortieType
+                $types = Get-AllowedEventTypes $sortieType
                 if ($null -eq $types -or ([string]$Mission.Type).Trim() -notin $types) {
-                                return "Type $($Mission.Type) not allowed on $($Sortie.SortieType)"
+                                $what = Get-EventTypeWord ([string]$Mission.Type)
+                                $line = if ([string]::IsNullOrWhiteSpace($sortieType)) { 'this line' } else { "$(Get-AOrAn $sortieType) $sortieType line" }
+                                return "$name is $(Get-AOrAn $what) $what, which can't go on $line"
                 }
-                if (Test-IsOBSortieType ([string]$Sortie.SortieType)) { return 'no second O&B leg available' }
-                return 'not available'
+                if (Test-IsOBSortieType $sortieType) { return (Get-NoSecondLegMessage $name) }
+                return "$name isn't available here"
 }
 
 
@@ -680,6 +925,7 @@ function Get-IneligibleReason {
 # Score for one student flying $Sortie.Mission on $Sortie. Higher is better.
 # -Detailed returns {Score, Breakdown (label -> points), Reasons (label -> text for
 # the board), Notes, Student, Mission, ETD}.
+# -Formation: the event result's Formation from Test-HardRules (formation rides only).
 # =================================================================================
 function SoftRules {
                 param (
@@ -687,7 +933,8 @@ function SoftRules {
                                 $Config,
                                 $Sortie,
                                 [array]$Instructors = @(),
-                                [switch]$Detailed
+                                [switch]$Detailed,
+                                $Formation
                 )
 
                 $Score = 0.0
@@ -904,6 +1151,60 @@ function SoftRules {
                                 [void]$NewNotes.Add("$missionName (IFT) in an OFT")
                 }
 
+                ##################################################
+                # RULE : FORMATION PAIRS
+                # Both jets of a formation should fly the same kind of ride at about the same level.
+                # A Level gap (either way round: -|LevelDifference| per level) and an Airmanship (AA)
+                # ride flying with a Formation (FF) ride (AAvFF) both cost points, on the lead's line
+                # and on the wingman's. -Formation names the other jet's ride when the pair is known;
+                # for a lead with no wingman yet, the ride other students could fly with it that costs
+                # the least is the one counted.
+                ##################################################
+                if ($null -ne $Formation -and $missionType -like '*Form*' -and $null -ne $missionRow) {
+                                $partner = Get-OptionalProperty $Formation 'Partner' $null
+                                $partnerWho = [string](Get-OptionalProperty $Formation 'PartnerName' '')
+                                $expected = $false
+                                $fp = $null
+                                if ($null -ne $partner) { $fp = Get-FormationPairPoints -Mission $missionRow -Partner $partner -Config $Config }
+                                else {
+                                                # Several students often have the same ride next: each ride is counted once
+                                                $seenRides = @{}
+                                                foreach ($cand in @(Get-OptionalProperty $Formation 'Candidates' @())) {
+                                                                if ($null -eq $cand -or $null -eq $cand.Mission) { continue }
+                                                                $rideKey = (Get-NameText $cand.Mission).ToUpperInvariant()
+                                                                if ($seenRides.ContainsKey($rideKey)) { continue }
+                                                                $seenRides[$rideKey] = $true
+                                                                $cfp = Get-FormationPairPoints -Mission $missionRow -Partner $cand.Mission -Config $Config
+                                                                if ($null -eq $fp -or ($cfp.Gap + $cfp.Mix) -gt ($fp.Gap + $fp.Mix)) {
+                                                                                $fp = $cfp
+                                                                                $partner = $cand.Mission
+                                                                                $partnerWho = [string]$cand.Student
+                                                                }
+                                                }
+                                                $expected = ($null -ne $partner)
+                                }
+                                if ($null -ne $fp) {
+                                                $whose = if ($partnerWho -ne '') { "$partnerWho's " } else { '' }
+                                                if ($fp.Gap -ne 0) {
+                                                                $Score += $fp.Gap
+                                                                $Breakdown['Formation Level Gap'] = $fp.Gap
+                                                                $opening = if ($expected) { 'Closest formation partner available is' } else { 'Flies with' }
+                                                                $Reasons['Formation Level Gap'] = "{0} {1}{2}: formation levels {3} and {4}, {5} apart" -f $opening, $whose, (Get-NameText $partner), (Format-Number $fp.Level), (Format-Number $fp.PartnerLevel), (Format-Number $fp.Apart)
+                                                }
+                                                if ($fp.Mix -ne 0) {
+                                                                $Score += $fp.Mix
+                                                                $Breakdown['AA vs FF'] = $fp.Mix
+                                                                $mine = Format-FormationRide $missionRow
+                                                                $theirs = "$whose$(Format-FormationRide $partner)"
+                                                                if ($expected) {
+                                                                                $kind = if ((Get-MissionCategory $missionName).Category -eq 'AA') { 'Airmanship' } else { 'Formation' }
+                                                                                $Reasons['AA vs FF'] = "No $kind partner available: $mine would fly with $theirs"
+                                                                }
+                                                                else { $Reasons['AA vs FF'] = "$mine flying with $theirs" }
+                                                }
+                                }
+                }
+
                 ############################################
                 # RULE: EXHAUSTION POINTS
                 # Starts subtracting points the busier and busier the SP is
@@ -1001,11 +1302,11 @@ function SoftRules {
 # Runs SoftRules on a copy of the line with the event set, so the real line is never
 # left half-assigned
 function Get-EventScore {
-                param ($Student, $Sortie, $Evt, $SoftWeights, [array]$Instructors)
+                param ($Student, $Sortie, $Evt, $SoftWeights, [array]$Instructors, $Formation)
 
                 $probe = $Sortie.PSObject.Copy()
                 $probe.Mission = $Evt
-                return (SoftRules -Student $Student -Config $SoftWeights -Sortie $probe -Instructors $Instructors -Detailed)
+                return (SoftRules -Student $Student -Config $SoftWeights -Sortie $probe -Instructors $Instructors -Formation $Formation -Detailed)
 }
 
 # Higher score wins; ties go to higher Priority, then name (so runs are repeatable)
@@ -1092,6 +1393,9 @@ function Process-HardcodedSortie {
 #  FORMATION PAIRING
 #  First tries to find another student to fly as wingman. If none is available, the
 #  next open live-fly line inside the look-ahead window becomes Direct Support.
+#  The wingman flies the formation ride that matches the lead (AA with AA, FF with FF)
+#  when they have one, never a formation solo with a solo lead, and is scored with the
+#  formation pair points (Level gap either way, AA vs FF).
 #  FormCallsigns is consecutive Lead/Wing pairs (e.g. HAZE 11, HAZE 12); each pair
 #  attempt consumes two entries and advances FormIndex by 2.
 # =================================================================================
@@ -1136,11 +1440,9 @@ function Pair-FormationWingman {
                                 }
                                 else {
                                                 $FormLookAhead = Get-Weight $SoftWeights 'FormLookAhead' 22
-                                                $LevelDifference = Get-Weight $SoftWeights 'LevelDifference' 0
                                                 $CurrentETD = Parse-ETD $PrimarySortie.ETD
                                                 $TimeWindowEnd = $CurrentETD.AddMinutes($FormLookAhead)
-                                                $primaryLvl = 0
-                                                [void][int]::TryParse([string]$PrimaryMission.Level, [ref]$primaryLvl)
+                                                $leadPhase = (Get-MissionCategory (Get-NameText $PrimaryMission)).Category
 
                                                 $openLines = @(foreach ($r in $Schedule) {
                                                                 if (Test-SameSortie $r $PrimarySortie) { continue }
@@ -1156,24 +1458,27 @@ function Pair-FormationWingman {
                                                                 foreach ($FormStudent in $Students) {
                                                                                 if ([string]::IsNullOrWhiteSpace([string]$FormStudent.Name) -or [string]$FormStudent.Name -eq $leadName) { continue }
 
-                                                                                $TentativeWingMission = $null
+                                                                                # Only students with a formation ride they could fly on this line
+                                                                                $hasFormRide = $false
                                                                                 foreach ($evt in @(Get-ValidOptedEvents -Student $FormStudent -Sortie $WingSortie)) {
-                                                                                                if ([string]$evt.Type -like '*Form*') { $TentativeWingMission = $evt; break }
+                                                                                                if ([string]$evt.Type -like '*Form*') { $hasFormRide = $true; break }
                                                                                 }
-                                                                                if ($null -eq $TentativeWingMission) { continue }
+                                                                                if (-not $hasFormRide) { continue }
 
+                                                                                # Every ride is tested with the lead as the other jet: a formation solo can't
+                                                                                # fly with a solo lead (FORM_SOLO_PAIR), so a dual ride is taken instead
                                                                                 $hr = Test-HardRules -Student $FormStudent -Sortie $WingSortie -Schedule $Schedule -Students $Students -Instructors $Instructors `
-                                                                                                -FormLookAhead $FormLookAhead -Mission $TentativeWingMission -IsWingCandidate
+                                                                                                -FormLookAhead $FormLookAhead -IsWingCandidate -FormPartnerRow $PrimarySortie
                                                                                 if (-not $hr.Passed) { continue }
+                                                                                $er = Select-WingEventResult -Hard $hr -LeadPhase $leadPhase
+                                                                                if ($null -eq $er) { continue }
 
-                                                                                $soft = Get-EventScore -Student $FormStudent -Sortie $WingSortie -Evt $TentativeWingMission -SoftWeights $SoftWeights -Instructors $Instructors
-                                                                                $wingLvl = 0
-                                                                                [void][int]::TryParse([string]$TentativeWingMission.Level, [ref]$wingLvl)
+                                                                                $soft = Get-EventScore -Student $FormStudent -Sortie $WingSortie -Evt $er.Event -SoftWeights $SoftWeights -Instructors $Instructors -Formation $er.Formation
                                                                                 $cand = [PSCustomObject]@{
                                                                                                 Student = $FormStudent
                                                                                                 Sortie  = $WingSortie
-                                                                                                Event   = $TentativeWingMission
-                                                                                                Score   = $soft.Score + (($wingLvl - $primaryLvl) * $LevelDifference)
+                                                                                                Event   = $er.Event
+                                                                                                Score   = $soft.Score
                                                                                                 Hard    = $hr
                                                                                                 Soft    = $soft
                                                                                 }
@@ -1463,7 +1768,7 @@ function Select-PinnedMission {
                                 $pool = if (($isWing -or $hasWing) -and $formPassed.Count -gt 0) { $formPassed } elseif ($isWing) { @() } else { $passed }
                                 $best = $null
                                 foreach ($er in $pool) {
-                                                $sr = Get-EventScore -Student $Student -Sortie $Sortie -Evt $er.Event -SoftWeights $SoftWeights -Instructors $Instructors
+                                                $sr = Get-EventScore -Student $Student -Sortie $Sortie -Evt $er.Event -SoftWeights $SoftWeights -Instructors $Instructors -Formation $er.Formation
                                                 $cand = [PSCustomObject]@{ Student = $Student; Event = $er.Event; Score = $sr.Score; Soft = $sr }
                                                 if (Test-CandidateBetter $cand $best) { $best = $cand }
                                 }
@@ -1478,7 +1783,9 @@ function Select-PinnedMission {
                                 }
                 }
                 if ($null -ne $mission -and $null -eq $soft) {
-                                $soft = Get-EventScore -Student $Student -Sortie $Sortie -Evt $mission -SoftWeights $SoftWeights -Instructors $Instructors
+                                $chosen = Find-EventResult -Hard $hr -Evt $mission
+                                $chosenForm = if ($null -ne $chosen) { $chosen.Formation } else { $null }
+                                $soft = Get-EventScore -Student $Student -Sortie $Sortie -Evt $mission -SoftWeights $SoftWeights -Instructors $Instructors -Formation $chosenForm
                 }
                 return [PSCustomObject]@{ Mission = $mission; Soft = $soft; Hard = $hr }
 }
@@ -1489,7 +1796,7 @@ function Invoke-PinnedLine {
                 $name = Get-NameText $Sortie.Student
                 if ($null -eq $Student) {
                                 $Sortie.FilledBy = 'Pin'
-                                $msg = "student '$name' not found in MasterData"
+                                $msg = "'$name' isn't on MasterData's Students sheet"
                                 Add-SortieNote -Sortie $Sortie -Note "OVERRIDE: $msg"
                                 $Overrides.Add([PSCustomObject]@{ LineId = $Sortie.BoardLineId; ETD = $Sortie.ETD; Student = $name; Violations = @($msg) })
                                 return $FormIndex
@@ -1541,7 +1848,7 @@ function Invoke-PinnedLine {
                 }
                 elseif ($explicitName -eq '') {
                                 # (A typed mission that isn't in the syllabus is kept as typed; MISSION_NOT_FOUND says why)
-                                $hard.Add('no eligible event - mission left blank')
+                                $hard.Add('Nothing this student can fly here, so the mission was left blank')
                 }
                 $hardList = @($hard | Select-Object -Unique)
                 if ($hardList.Count -gt 0) {
@@ -1567,7 +1874,7 @@ function Invoke-OpenLine {
                                 if (-not $hr.Passed) { continue }
 
                                 foreach ($er in @($hr.EventResults | Where-Object { $_.Passed })) {
-                                                $sr = Get-EventScore -Student $Student -Sortie $Sortie -Evt $er.Event -SoftWeights $SoftWeights -Instructors $Instructors
+                                                $sr = Get-EventScore -Student $Student -Sortie $Sortie -Evt $er.Event -SoftWeights $SoftWeights -Instructors $Instructors -Formation $er.Formation
                                                 $cand = [PSCustomObject]@{ Student = $Student; Event = $er.Event; Score = $sr.Score; Soft = $sr; Hard = $hr }
                                                 if ($Trace) { $traceList.Add($cand) }
                                                 if (Test-CandidateBetter $cand $best) { $best = $cand }

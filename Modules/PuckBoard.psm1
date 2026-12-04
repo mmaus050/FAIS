@@ -23,6 +23,9 @@
 #  - Clicking a line selects it (PB.SelectedLineId). The Line details panel under the days shows
 #    that line's student against every rule; See options ranks every student for the line
 #    (DetailsTimer), only when asked. Dropping a student shows their check there too.
+#  - A line whose student breaks a hard rule is tinted red and says OVERRIDE (Test-PBLineOverride),
+#    and Export names those lines first (Get-PBOverrideLines). Once a day is filled its callsign
+#    boxes show what Export will write (Get-PBDayCallsigns, from BoardModel's Get-BoardCallsigns).
 #  - Fill puts the scheduler's picks on the board as ordinary lines (marked Filled), so they can
 #    be moved and changed like any other. Export runs the scheduler over the board as it stands
 #    without filling anything: an open line goes out as NEED SP.
@@ -170,6 +173,9 @@ function Initialize-PuckBoardWindow {
                                 TypeOptions = @('Day Local', 'O&B', [string]$set.ReturnSortieType, 'OFT', 'IFT')
                                 LastFocusDay = $firstDay
                                 FillDays    = @()
+                                # Day -> {Key; Map}: the callsigns Export will write (Get-PBDayCallsigns)
+                                CallsignCache = @{}
+                                RenderCallsigns = $null
                                 SheetIgnore = (New-Object System.Collections.Generic.List[string])
                                 SheetBannerInfo = $null
                                 SheetStamp  = ''
@@ -686,7 +692,11 @@ function Update-PBDay {
                 $coll = $script:PB.DayColls[$Day]
                 if ($null -eq $coll) { return }
                 $coll.Clear()
-                foreach ($line in (Get-BoardDayLines -Board $script:PB.Board -Day $Day)) { $coll.Add((New-PBLineVM $line)) }
+                # The day's callsigns are worked out once for all of its rows
+                $script:PB.RenderCallsigns = @{ Day = $Day; Map = (Get-PBDayCallsigns $Day) }
+                try {
+                                foreach ($line in (Get-BoardDayLines -Board $script:PB.Board -Day $Day)) { $coll.Add((New-PBLineVM $line)) }
+                } finally { $script:PB.RenderCallsigns = $null }
 }
 
 # Replaces one row's view model (skipped while the user is typing in that row)
@@ -787,6 +797,7 @@ function New-PBLineVM {
 
                 # Student slot
                 $studentText = ''; $sub = ''; $fg = '#14532D'; $weight = 'SemiBold'; $style = 'Normal'
+                $subFg = '#64748B'; $subWeight = 'Normal'
                 $bg = '#F8FAFC'; $border = '#CBD5E1'; $thick = '1'; $marker = $K.MarkerNone; $allowDrop = $true
                 if ($pinned) {
                                 $studentText = [string]$Line.Student
@@ -804,6 +815,8 @@ function New-PBLineVM {
                                                 if ($null -ne $lead) { $sub = ("wing to {0} {1}" -f $lead.ETD.ToString('HHmm'), $lead.Student).Trim() }
                                 }
                                 elseif ($filled -eq 'Engine') { $sub = 'AUTO' }
+                                # A rule break goes out flagged OVERRIDE: say so on the line, before Export
+                                if (Test-PBLineOverride $Line) { $sub = 'OVERRIDE'; $subFg = '#B91C1C'; $subWeight = 'Bold' }
                 }
                 elseif ($isReturn) {
                                 $allowDrop = $false
@@ -841,13 +854,23 @@ function New-PBLineVM {
                 if ($typeOptions -notcontains [string]$Line.SortieType) { $typeOptions = @($typeOptions) + [string]$Line.SortieType }
                 $script:PB.RowAssess[$Line.Id] = $script:PB.Assess[$Line.Id]
 
-                # Callsign / notes
+                # Callsign / notes. Once the day has been filled, the callsign box shows the callsign Export
+                # will write (formation pairs from FormCallsigns, others the IP's): worked out by FAIS in blue
+                # italics, typed ones as typed.
                 $callsign = [string]$Line.Callsign
                 $num = [string]$Line.Num
                 $notes = [string]$Line.Notes
                 $readOnly = $false
                 $notesFg = '#0F172A'
+                $csFg = '#0F172A'; $csStyle = 'Normal'
                 $csTip = 'Blank = the IP''s callsign (formations get FormCallsigns)'
+                $csInfo = Get-PBLineCallsign $Line
+                if ($null -ne $csInfo) {
+                                $callsign = [string]$csInfo.Callsign
+                                $num = [string]$csInfo.Num
+                                if ($csInfo.Kind -ne 'Typed') { $csFg = '#1E3A8A'; $csStyle = 'Italic' }
+                                $csTip = Get-PBCallsignTip -Line $Line -Info $csInfo
+                }
                 $rowColors = Get-PBRowColors -Line $Line -Selected ([string]$Line.Id -eq [string]$script:PB.SelectedLineId)
 
                 return [PSCustomObject]@{
@@ -866,6 +889,8 @@ function New-PBLineVM {
                                 StudentRaw             = [string]$Line.Student
                                 StudentText            = $studentText
                                 StudentSubText         = $sub
+                                StudentSubForeground   = $subFg
+                                StudentSubWeight       = $subWeight
                                 StudentForeground      = $fg
                                 StudentWeight          = $weight
                                 StudentFontStyle       = $style
@@ -880,6 +905,8 @@ function New-PBLineVM {
                                 MissionEnabled         = $missionEnabled
                                 CallsignText           = $callsign
                                 NumText                = $num
+                                CallsignForeground     = $csFg
+                                CallsignFontStyle      = $csStyle
                                 NotesText              = $notes
                                 NotesForeground        = $notesFg
                                 NotesToolTip           = $(if ([string]::IsNullOrWhiteSpace($notes)) { $null } else { $notes })
@@ -891,17 +918,141 @@ function New-PBLineVM {
                 }
 }
 
-# A row's fill and outline: a blue outline (and tint) when selected
+# A row's fill and outline: a blue outline (and tint) when selected. A line that breaks a hard rule
+# (it goes out flagged OVERRIDE) is tinted red, selected or not.
 function Get-PBRowColors {
                 param ($Line, [bool]$Selected)
 
                 $bg = '#FFFFFF'
                 $border = '#E2E8F0'
+                if (Test-PBLineOverride $Line) { $bg = '#FEF2F2'; $border = '#FCA5A5' }
                 if ($Selected) {
                                 $border = '#2563EB'
                                 if ($bg -eq '#FFFFFF') { $bg = '#EFF6FF' }
                 }
                 return @{ Background = $bg; Border = $border }
+}
+
+# True when the line's student breaks a hard rule there, so Export flags it OVERRIDE (as far as the
+# last check of the line knows: the corner marker is red)
+function Test-PBLineOverride {
+                param ($Line)
+
+                if ($null -eq $Line -or [string]::IsNullOrWhiteSpace([string]$Line.Student)) { return $false }
+                $a = Get-PBCurrentAssessment $Line
+                return ($null -ne $a -and $a.Status -eq 'Hard')
+}
+
+# The callsigns Export will write for a day's lines (Get-BoardCallsigns), once the day has been
+# filled: line id -> {Callsign; Num; Kind; PairId}, or $null before. Kept until the board changes
+# or the checks find a different (auto) ride on one of the day's lines (it decides whether that
+# line leads a formation).
+function Get-PBDayCallsigns {
+                param ([string]$Day)
+
+                if (-not $Day -or $null -eq $script:PB.Board) { return $null }
+                if (@($script:PB.FillDays) -notcontains $Day -and -not (Test-PBDayHasFill $Day)) { return $null }
+                if ($null -eq $script:PB.CallsignCache) { $script:PB.CallsignCache = @{} }
+                $auto = @{}
+                $parts = New-Object System.Collections.Generic.List[string]
+                foreach ($l in $script:PB.Board.Lines) {
+                                if ($l.Day -ne $Day -or -not $l.Student -or $l.Mission) { continue }
+                                $a = Get-PBCurrentAssessment $l
+                                if ($null -ne $a -and $a.AutoMission) {
+                                                $auto[[string]$l.Id] = [string]$a.AutoMission
+                                                $parts.Add("$($l.Id)=$($a.AutoMission)")
+                                }
+                }
+                $key = "$($script:PB.Board.Version)|$($parts -join ';')"
+                $cached = $script:PB.CallsignCache[$Day]
+                if ($null -ne $cached -and $cached.Key -eq $key) { return $cached.Map }
+                $sim = if ($script:PB.Board.Settings.SimInstructor) { [string]$script:PB.Board.Settings.SimInstructor } else { 'SIM IP' }
+                $map = Get-BoardCallsigns -Board $script:PB.Board -Day $Day -Students @($script:PB.Data.Students) -Instructors @($script:PB.Data.Instructors) `
+                                -Formations @($script:PB.Data.Formations) -FormLookAhead (Get-Weight $script:PB.Data.SoftWeights 'FormLookAhead' 22) -AutoMissions $auto -SimInstructor $sim
+                $script:PB.CallsignCache[$Day] = @{ Key = $key; Map = $map }
+                return $map
+}
+
+# One line's entry from Get-PBDayCallsigns, or $null (Update-PBDay works a day out once for all its rows)
+function Get-PBLineCallsign {
+                param ($Line)
+
+                if ($null -eq $Line) { return $null }
+                $render = $script:PB.RenderCallsigns
+                $map = if ($null -ne $render -and [string]$render.Day -eq [string]$Line.Day) { $render.Map } else { Get-PBDayCallsigns ([string]$Line.Day) }
+                if ($null -eq $map) { return $null }
+                return $map[[string]$Line.Id]
+}
+
+# What hovering a line's callsign says once the day has been filled
+function Get-PBCallsignTip {
+                param ($Line, $Info)
+
+                $cs = ("{0} {1}" -f $Info.Callsign, $Info.Num).Trim()
+                if ($cs -eq '') { $cs = '(none)' }
+                $other = if ($Info.PairId) { Get-BoardLine $script:PB.Board ([string]$Info.PairId) } else { $null }
+                $otherCs = ''
+                $otherWho = ''
+                if ($null -ne $other) {
+                                $o = Get-PBLineCallsign $other
+                                if ($null -ne $o) { $otherCs = ("{0} {1}" -f $o.Callsign, $o.Num).Trim() }
+                                $otherWho = ("{0} {1}" -f $other.ETD.ToString('HHmm'), $(if ($other.Student) { $other.Student } else { 'line' })).Trim()
+                }
+                $typed = ([string]$Line.Callsign).Trim()
+                $text = switch ([string]$Info.Kind) {
+                                'Lead' {
+                                                if ($null -eq $other) { "Formation lead $cs. No open line within the look-ahead for a wingman." }
+                                                elseif ($other.Student) { "Formation lead $cs, with $otherWho as wingman ($otherCs)." }
+                                                else { "Formation lead $cs, with Direct Support on the $($other.ETD.ToString('HHmm')) line ($otherCs)." }
+                                }
+                                'Wing' { "Wingman $cs to the $otherWho formation lead ($otherCs)." }
+                                'DS' { "Direct Support $cs for the $otherWho formation ($otherCs)." }
+                                'Return' { "Flies home with its O&B's callsign ($cs)." }
+                                'IP' { "$cs is the IP's callsign (Instructors sheet). Type here to use another." }
+                                default { 'Typed on this line.' }
+                }
+                if (@('Lead', 'Wing', 'DS') -contains [string]$Info.Kind -and $typed -ne '') { $text += " The $typed typed here isn't used: a formation takes its FormCallsigns pair." }
+                if ([string]$Info.Kind -ne 'Typed') { $text += ' This is the callsign Export writes.' }
+                return $text
+}
+
+# After the checks find a line's (auto) ride, a formation can start or stop, which moves callsigns on
+# other lines of the day: redraw the rows on screen whose callsign changed
+function Update-PBCallsignRows {
+                $day = [string](Get-PBActiveDay)
+                if (-not $day -or $null -eq $script:PB.DayColls) { return }
+                $coll = $script:PB.DayColls[$day]
+                if ($null -eq $coll) { return }
+                $map = Get-PBDayCallsigns $day
+                if ($null -eq $map) { return }
+                $stale = New-Object System.Collections.Generic.List[string]
+                foreach ($vm in $coll) {
+                                $info = $map[[string]$vm.LineId]
+                                if ($null -eq $info) { continue }
+                                if ([string]$vm.CallsignText -ne [string]$info.Callsign -or [string]$vm.NumText -ne [string]$info.Num) { $stale.Add([string]$vm.LineId) }
+                }
+                foreach ($id in $stale) { [void](Update-PBLineRow $id) }
+}
+
+# The lines of -Days whose student breaks a hard rule there, as 'Tue 0800 Smith, Al: <first reason>'
+# (they go out flagged OVERRIDE). A line not checked since the board last changed is checked now.
+function Get-PBOverrideLines {
+                param ([string[]]$Days = @())
+
+                $out = New-Object System.Collections.Generic.List[string]
+                foreach ($l in @($script:PB.Board.Lines | Where-Object { $Days -contains $_.Day -and $_.Student } | Sort-Object -Property ETD)) {
+                                if (Test-IsReturnSortieType ([string]$l.SortieType)) { continue }
+                                if (-not (Test-PBAssessmentFresh $l)) {
+                                                $script:PB.Assess[$l.Id] = Get-PlacementAssessment -Board $script:PB.Board -LineId $l.Id -StudentName $l.Student `
+                                                                -MissionName ([string]$l.Mission) -Data $script:PB.Data
+                                }
+                                $a = $script:PB.Assess[$l.Id]
+                                if ($null -eq $a -or $a.Status -ne 'Hard') { continue }
+                                $why = @($a.Violations | Where-Object { $null -ne $_ -and $_.Severity -eq 'Hard' } | ForEach-Object { [string]$_.Message })
+                                $reason = if ($why.Count -gt 0) { $why[0] } else { 'nothing they can fly here' }
+                                $out.Add(("{0} {1}: {2}" -f $l.ETD.ToString('ddd HHmm'), $l.Student, $reason))
+                }
+                return $out.ToArray()
 }
 
 # An IP puck's fill and outline, in the pool and on a line: non-counters get their own color
@@ -989,8 +1140,8 @@ function Update-PBCounts {
                 $lines = @($board.Lines | Where-Object { $_.Day -eq $day })
                 $pins = @($lines | Where-Object { $_.Student })
                 $flags = 0
-                foreach ($p in $pins) { $a = Get-PBCurrentAssessment $p; if ($null -ne $a -and $a.Status -eq 'Hard') { $flags++ } }
-                $text = "{0} lines | {1} hardcoded | {2} flagged" -f $lines.Count, $pins.Count, $flags
+                foreach ($p in $pins) { if (Test-PBLineOverride $p) { $flags++ } }
+                $text = "{0} lines | {1} hardcoded | {2} OVERRIDE (rule broken)" -f $lines.Count, $pins.Count, $flags
                 $auto = @($pins | Where-Object { $_.Filled -eq 'Engine' -or $_.Filled -eq 'Wing' }).Count
                 if ($auto -gt 0) { $text += " ($auto by the scheduler)" }
                 $open = @($lines | Where-Object { -not $_.Student -and $_.Filled -ne 'DS' -and -not (Test-IsReturnSortieType ([string]$_.SortieType)) }).Count
@@ -1035,6 +1186,7 @@ function Invoke-PBAssessTick {
                 $q = $script:PB.Queue
                 $sw = [System.Diagnostics.Stopwatch]::StartNew()
                 $deferred = New-Object System.Collections.Generic.List[string]
+                $checked = $false
                 while ($q.Count -gt 0 -and $sw.ElapsedMilliseconds -lt 35) {
                                 $id = $q[0]
                                 $q.RemoveAt(0)
@@ -1043,11 +1195,14 @@ function Invoke-PBAssessTick {
                                 if (-not (Test-PBAssessmentFresh $line)) {
                                                 $script:PB.Assess[$id] = Get-PlacementAssessment -Board $script:PB.Board -LineId $id -StudentName $line.Student `
                                                                 -MissionName ([string]$line.Mission) -Data $script:PB.Data
+                                                $checked = $true
                                 }
                                 elseif ([object]::ReferenceEquals($script:PB.RowAssess[$id], $script:PB.Assess[$id])) { continue }
                                 if (-not (Update-PBLineRow $id)) { $deferred.Add($id) }
                 }
                 foreach ($d in $deferred) { $q.Add($d) }
+                # A line's (auto) ride decides whether it leads a formation, which moves other lines' callsigns
+                if ($checked) { Update-PBCallsignRows }
                 if ($q.Count -eq 0 -or $q.Count -eq $deferred.Count) {
                                 if ($q.Count -eq 0) { $script:PB.AssessTimer.Stop() }
                 }
@@ -1343,8 +1498,9 @@ function Submit-PBCell {
                                                 if ($newEtd -ne $line.ETD) { Request-PBCommand @{ Cmd = 'SetEtd'; LineId = $line.Id; Value = $newEtd } }
                                                 elseif ($text -ne $vm.EtdText) { $TextBox.Text = $vm.EtdText }
                                 }
-                                'CallsignBox' { if ($text -ne [string]$line.Callsign) { Request-PBCommand @{ Cmd = 'SetField'; LineId = $line.Id; Field = 'Callsign'; Value = $text } } }
-                                'NumBox' { if ($text -ne [string]$line.Num) { Request-PBCommand @{ Cmd = 'SetField'; LineId = $line.Id; Field = 'Num'; Value = $text } } }
+                                # After a fill the box shows the callsign Export will write; leaving it as shown types nothing
+                                'CallsignBox' { if ($text -ne [string]$vm.CallsignText -and $text -ne [string]$line.Callsign) { Request-PBCommand @{ Cmd = 'SetField'; LineId = $line.Id; Field = 'Callsign'; Value = $text } } }
+                                'NumBox' { if ($text -ne [string]$vm.NumText -and $text -ne [string]$line.Num) { Request-PBCommand @{ Cmd = 'SetField'; LineId = $line.Id; Field = 'Num'; Value = $text } } }
                                 'NotesBox' { if ($text -ne ([string]$line.Notes).Trim()) { Request-PBCommand @{ Cmd = 'SetField'; LineId = $line.Id; Field = 'Notes'; Value = $text } } }
                 }
 }
@@ -2427,7 +2583,10 @@ function Get-PBColorKey {
                                 @{ Title = 'After a fill (move or change anything, then Export)'; Items = @(
                                                 (& $item 'Pill' '#EFF6FF' 'Put on by the scheduler (AUTO), or its wingman, in italics' '#60A5FA')
                                                 (& $item 'Pill' '#FEF3C7' 'Direct support for a formation' '#F59E0B')
-                                                (& $item 'Pill' '#FEE2E2' 'NEED SP: no student could fly the line' '#FCA5A5')) }
+                                                (& $item 'Pill' '#FEE2E2' 'NEED SP: no student could fly the line' '#FCA5A5')
+                                                (& $item 'None' '' 'CALLSIGN / # in blue italics: the callsign Export will write (a formation lead and its wingman or direct support share a FormCallsigns pair, other lines get their IP''s). Black: typed on the line. Hover it to see who the line flies with.')) }
+                                @{ Title = 'Before you export'; Items = @(
+                                                (& $item 'Row' '#FEF2F2' 'Breaks a hard rule: the line goes out flagged OVERRIDE (the student slot says OVERRIDE; hover it for why). Export lists these lines before it writes anything.' '#FCA5A5')) }
                                 @{ Title = 'Student pucks (right)'; Items = @(
                                                 (& $item 'Pill' '#DCFCE7' 'Available' '#86EFAC')
                                                 (& $item 'Pill' '#FEF3C7' 'Has an unsat (U-SIM, U-FLT) or is absent part of the day (ABS)' '#FCD34D')
@@ -3917,14 +4076,15 @@ function Invoke-PBFill {
                 if ($Refill) { Invoke-PBChange { [void](Clear-BoardFill -Board $board -Days $days) } }
                 $split = Invoke-PBScheduler -Days $days
                 $out = @{ N = 0 }
-                Invoke-PBChange { $out.N = Set-BoardFill -Board $board -FillResult $split -Days $days }
-                # Export writes every day filled since the board opened (and the day on screen)
+                # Export writes every day filled since the board opened (and the day on screen). A filled day
+                # shows the callsigns Export will write, so the day is marked before the board is redrawn.
                 $script:PB.FillDays = @(@($script:PB.FillDays) + $days | Where-Object { $_ } | Sort-Object -Unique)
+                Invoke-PBChange { $out.N = Set-BoardFill -Board $board -FillResult $split -Days $days }
                 Update-PBFillScope
 
                 $st = $split.Stats
                 $kind = if ($st.Overrides -gt 0 -or $st.ForSale -gt 0) { 'Warn' } else { 'Good' }
-                $msg = "Filled {0}: the scheduler put {1} student(s) on ({2} wingmen), {3} return legs, {4} line(s) with no student (NEED SP), {5} override flag(s). Move or change anything you like, then Export." -f `
+                $msg = "Filled {0}: the scheduler put {1} student(s) on ({2} wingmen), {3} return legs, {4} line(s) with no student (NEED SP), {5} override flag(s) (tinted red). Callsigns show what Export writes. Move or change anything you like, then Export." -f `
                                 (Format-PBDays $days), $out.N, $st.Wing, $st.Return, $st.ForSale, $st.Overrides
                 $ctxOv = @($split.ContextOverrides)
                 if ($ctxOv.Count -gt 0) {
@@ -3954,6 +4114,13 @@ function Invoke-PBExport {
                 $open = @($lines | Where-Object { -not $_.Student -and $_.Filled -ne 'DS' -and -not (Test-IsReturnSortieType ([string]$_.SortieType)) })
                 $question = "Export $(Format-PBDays $days) to OutputSchedule.xlsx as the board stands? Days already exported that aren't in it stay as they are."
                 if ($open.Count -gt 0) { $question += "`n`n$($open.Count) line(s) have no student and go out as NEED SP." }
+                # Lines that break a hard rule go out flagged OVERRIDE: name them before anything is written
+                $flagged = @(Get-PBOverrideLines -Days $days)
+                if ($flagged.Count -gt 0) {
+                                $shown = @($flagged | Select-Object -First 8 | ForEach-Object { "- $_" })
+                                $more = if ($flagged.Count -gt 8) { "`n- ...and $($flagged.Count - 8) more" } else { '' }
+                                $question += "`n`n$($flagged.Count) line(s) break a rule and go out flagged OVERRIDE:`n" + ($shown -join "`n") + $more
+                }
                 if (-not $NoPrompt -and (Show-PBMessage -Text $question -Title 'Export' -Buttons 'YesNo' -Icon 'Question') -ne 'Yes') { return }
 
                 $split = Invoke-PBScheduler -Days $days -NoAutoFill -Verb 'Checking'
@@ -4028,6 +4195,8 @@ MISSIONS
 MARKERS
   The corner triangle on a hardcoded student: green clean, amber warnings, red rule broken,
   grey still checking. Hover it for the + / - reasons. Right-click for more.
+  A line whose student breaks a rule is tinted red and says OVERRIDE: it goes out flagged
+  OVERRIDE. Export lists those lines (and why) before it writes anything.
 
 TIMES
   Click an ETD, type a new time, Enter. Up/Down = 5 min, Shift = 30 min, Esc cancels.
@@ -4048,6 +4217,9 @@ FILL
   (blue, AUTO): drag them around, swap them, change missions, then fill another day or Export.
   Clear fill takes the scheduler's picks off the day on screen; Re-fill does that and fills
   it again; Ctrl+Z takes a fill back off.
+  After a fill, CALLSIGN / # shows the callsign each line goes out with (blue italics): a
+  formation lead and its wingman (or direct support) share a FormCallsigns pair, so you can
+  check the pairs before Export. Hover a callsign to see who the line flies with.
   Export (always there) writes the board as it stands to OutputSchedule.xlsx: the day on
   screen and every day filled since the board opened. A line with no student goes out as
   NEED SP. A window then says what was written, or why nothing was, with buttons to open

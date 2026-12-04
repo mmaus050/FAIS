@@ -239,9 +239,9 @@ Describe 'Invoke-FillSchedule' {
                                                 $p1 = Get-TRow $r 'P1'
                                                 Get-NameText $p1.Mission | Should -Be 'FF5201'
                                                 @(Get-TNotes $p1) | Should -Contain 'Wingman: none found'
-                                                @(Get-TNotes $p1) | Should -Contain 'OVERRIDE: No open Day Local line within 22 min for a wingman/DS'
+                                                @(Get-TNotes $p1) | Should -Contain 'OVERRIDE: FF5201 is a formation ride and needs a second jet, but no open Day Local line takes off within 22 min of this one'
                                                 @($r.Overrides) | Should -HaveCount 1
-                                                @($r.Overrides[0].Violations) | Should -Be @('No open Day Local line within 22 min for a wingman/DS')
+                                                @($r.Overrides[0].Violations) | Should -Be @('FF5201 is a formation ride and needs a second jet, but no open Day Local line takes off within 22 min of this one')
                                 }
 
                                 It 'keeps an explicit pinned mission that is not eligible, with an OVERRIDE note and an Overrides entry' {
@@ -252,7 +252,7 @@ Describe 'Invoke-FillSchedule' {
                                                 $p1 = Get-TRow $r 'P1'
                                                 Get-NameText $p1.Mission | Should -Be 'FT5103'
                                                 $p1.FilledBy | Should -Be 'Pin'
-                                                @(Get-TNotes $p1) | Should -Contain "OVERRIDE: Not opted for FT5103: FT5102 isn't complete yet"
+                                                @(Get-TNotes $p1) | Should -Contain "OVERRIDE: Can't fly FT5103 yet: FT5102 has to be done first"
                                                 @(Get-TNotes $p1) | Should -Contain 'Solo Flight'
                                                 (Get-TNotes $p1)[-1] | Should -BeLike 'OVERRIDE: *'
 
@@ -265,7 +265,7 @@ Describe 'Invoke-FillSchedule' {
                                                 $o.LineId | Should -Be 'P1'
                                                 $o.ETD | Should -Be '2026-10-20 07:00:00'
                                                 $o.Student | Should -Be 'Able, Amy'
-                                                @($o.Violations) | Should -Be @("Not opted for FT5103: FT5102 isn't complete yet")
+                                                @($o.Violations) | Should -Be @("Can't fly FT5103 yet: FT5102 has to be done first")
                                 }
 
                                 It 'flags a pinned checkride with a non-Check IP' {
@@ -275,7 +275,7 @@ Describe 'Invoke-FillSchedule' {
 
                                                 $p1 = Get-TRow $r 'P1'
                                                 Get-NameText $p1.Mission | Should -Be 'FT5190'
-                                                $p1.Notes | Should -Be "OVERRIDE: Checkride needs a Check IP (Lee, Ann isn't)"
+                                                $p1.Notes | Should -Be "OVERRIDE: FT5190 is a checkride, and Lee, Ann isn't a check pilot"
                                                 (Get-TEntry $students[0] 'FT5190').IsComplete | Should -BeTrue
                                 }
 
@@ -284,7 +284,7 @@ Describe 'Invoke-FillSchedule' {
                                                 $rows = @(New-TestRow -ETD '2026-10-20 07:00' -Instructor 'Lee, Ann' -Id 'P1' -Student 'Able, Amy' -Mission 'FE3102')
                                                 $r = Invoke-TFill -Schedule $rows -Students $students
 
-                                                (Get-TRow $r 'P1').Notes | Should -Be "OVERRIDE: FE3102 isn't eligible here (Type OFT not allowed on Day Local)"
+                                                (Get-TRow $r 'P1').Notes | Should -Be "OVERRIDE: FE3102 is an OFT sim, which can't go on a Day Local line"
                                                 (Get-TEntry $students[0] 'FE3102').IsComplete | Should -BeTrue
                                 }
 
@@ -297,14 +297,14 @@ Describe 'Invoke-FillSchedule' {
                                                 $r = Invoke-TFill -Schedule $rows -Students $students
 
                                                 # P1 sees P2 as a reservation (no mission yet); P2 sees P1's completed FT5001
-                                                (Get-TRow $r 'P1').Notes | Should -Be 'OVERRIDE: Student is on hold; Turn time 2.0 hr < 3.25 hr minimum (vs 0900)'
-                                                (Get-TRow $r 'P2').Notes | Should -Be 'OVERRIDE: Student is on hold; Turn time 2.0 hr < 3.25 hr minimum (vs 0700 FT5001)'
+                                                (Get-TRow $r 'P1').Notes | Should -Be 'OVERRIDE: On hold (HOLD is checked for this student); Turn time 2.0 hr < 3.25 hr minimum (vs 0900)'
+                                                (Get-TRow $r 'P2').Notes | Should -Be 'OVERRIDE: On hold (HOLD is checked for this student); Turn time 2.0 hr < 3.25 hr minimum (vs 0700 FT5001)'
                                                 Get-NameText (Get-TRow $r 'P1').Mission | Should -Be 'FT5001'
                                                 Get-NameText (Get-TRow $r 'P2').Mission | Should -Be 'FT5102'
 
                                                 @($r.Overrides) | Should -HaveCount 2
                                                 @($r.Overrides | ForEach-Object { $_.LineId }) | Should -Be @('P1', 'P2')
-                                                @($r.Overrides[1].Violations) | Should -Be @('Student is on hold', 'Turn time 2.0 hr < 3.25 hr minimum (vs 0700 FT5001)')
+                                                @($r.Overrides[1].Violations) | Should -Be @('On hold (HOLD is checked for this student)', 'Turn time 2.0 hr < 3.25 hr minimum (vs 0700 FT5001)')
                                                 $r.Stats.Overrides | Should -Be 2
                                 }
 
@@ -316,13 +316,13 @@ Describe 'Invoke-FillSchedule' {
                                                 $p3 = Get-TRow $r 'P3'
                                                 $p3.Student | Should -Be 'Nobody, Ned'
                                                 $p3.FilledBy | Should -Be 'Pin'
-                                                $p3.Notes | Should -Be "OVERRIDE: student 'Nobody, Ned' not found in MasterData"
+                                                $p3.Notes | Should -Be "OVERRIDE: 'Nobody, Ned' isn't on MasterData's Students sheet"
                                                 (Get-TEntry $students[0] 'FT5001').IsComplete | Should -BeFalse
 
                                                 @($r.Overrides) | Should -HaveCount 1
                                                 $r.Overrides[0].Student | Should -Be 'Nobody, Ned'
                                                 $r.Overrides[0].LineId | Should -Be 'P3'
-                                                @($r.Overrides[0].Violations) | Should -Be @("student 'Nobody, Ned' not found in MasterData")
+                                                @($r.Overrides[0].Violations) | Should -Be @("'Nobody, Ned' isn't on MasterData's Students sheet")
                                                 @($r.Log) | Should -Contain "Pinned student 'Nobody, Ned' on 2026-10-20 12:00:00 not found in MasterData"
                                 }
 
@@ -346,8 +346,8 @@ Describe 'Invoke-FillSchedule' {
                                                 )
                                                 $r = Invoke-TFill -Schedule $rows -Students $students
 
-                                                (Get-TRow $r 'P1').Notes | Should -Be "OVERRIDE: FT5001 isn't eligible here (already pinned on another line)"
-                                                (Get-TRow $r 'P2').Notes | Should -Be "OVERRIDE: Not opted for FT5001: already complete"
+                                                (Get-TRow $r 'P1').Notes | Should -Be "OVERRIDE: FT5001 is already on another of their lines"
+                                                (Get-TRow $r 'P2').Notes | Should -Be "OVERRIDE: FT5001 is already complete"
                                                 $students[0].SimDebt | Should -Be 1
                                 }
                 }
@@ -400,7 +400,7 @@ Describe 'Invoke-FillSchedule' {
 
                                                 $probe = New-TestRow -ETD '2026-10-20 14:00' -Instructor 'Lee, Ann' -Id 'PX'
                                                 $hr = Test-HardRules -Student $students[0] -Sortie $probe -Instructors (New-TestInstructors) -Explain
-                                                @($hr.Violations | ForEach-Object { $_.Message }) | Should -Contain 'Already has 2 events today (0700 FT5001, 1030 FE3102) - triple turn'
+                                                @($hr.Violations | ForEach-Object { $_.Message }) | Should -Contain 'Already has 2 events today (0700 FT5001, 1030 FE3102); a third in one day is not allowed'
                                 }
 
                                 It 'lets a LATER pinned line block an earlier fill that would break turn time' {
@@ -472,7 +472,7 @@ Describe 'Invoke-FillSchedule' {
                                                 # Control: the FT5102 pin alone is missing its prereq
                                                 $ctlStudents = @(New-TestStudent -Name 'Able, Amy' -Done @('FI3101|2026-10-15 08:00'))
                                                 $ctl = Invoke-TFill -Schedule @(New-TestRow -ETD '2026-10-20 14:00' -Instructor 'Jones, Bob' -Id 'P1' -Student 'Able, Amy' -Mission 'FT5102') -Students $ctlStudents
-                                                (Get-TRow $ctl 'P1').Notes | Should -Be "OVERRIDE: Not opted for FT5102: FT5001 isn't complete yet"
+                                                (Get-TRow $ctl 'P1').Notes | Should -Be "OVERRIDE: Can't fly FT5102 yet: FT5001 has to be done first"
 
                                                 $students = @(New-TestStudent -Name 'Able, Amy' -Done @('FI3101|2026-10-15 08:00'))
                                                 $rows = @(
@@ -949,6 +949,91 @@ Describe 'Invoke-FillSchedule' {
                                 }
                 }
 
+                Context 'formation pairs: solos, AA with AA, FF with FF' {
+                                BeforeAll {
+                                                # Formation syllabus (New-TestStudent -FormSyllabus) histories:
+                                                #   SoloReady  FF5201 (formation solo) and FF5101 to fly, FF5201 first in syllabus order
+                                                #   SoloOnly   only the formation solo FF5201 left
+                                                #   AAReady    FF5102 and AA5001 to fly, FF5102 first in syllabus order
+                                                $script:FSoloReady = @('FI3101|2026-10-10 08:00', 'FF5007|2026-10-12 08:00|Ortiz, Sam', 'FF5008|2026-10-13 08:00|Ortiz, Sam')
+                                                $script:FSoloOnly = @($script:FSoloReady) + @('FF5101|2026-10-14 08:00|Ortiz, Sam', 'FF5102|2026-10-15 08:00|Ortiz, Sam', 'AA5001|2026-10-15 13:00|Ortiz, Sam', 'AA5002|2026-10-16 08:00|Ortiz, Sam')
+                                                $script:FAAReady = @($script:FSoloReady) + @('FF5201|2026-10-14 08:00', 'FF5101|2026-10-15 08:00|Ortiz, Sam')
+                                }
+
+                                It 'never pairs two formation solos: the wingman flies its dual ride instead' {
+                                                $students = @(
+                                                                New-TestStudent -Name 'Adams, Al' -FormSyllabus -Done $script:FSoloReady
+                                                                New-TestStudent -Name 'Brown, Bea' -FormSyllabus -Done $script:FSoloReady
+                                                )
+                                                $rows = @(
+                                                                New-TestRow -ETD '2026-10-20 08:00' -Instructor 'Jones, Bob' -Id 'F1' -Student 'Adams, Al' -Mission 'FF5201'
+                                                                New-TestRow -ETD '2026-10-20 08:10' -Instructor 'Lee, Ann' -Id 'F2'
+                                                )
+                                                $r = Invoke-TFill -Schedule $rows -Students $students
+
+                                                $wing = Get-TRow $r 'F2'
+                                                $wing.FilledBy | Should -Be 'Wing'
+                                                Get-NameText $wing.Student | Should -Be 'Brown, Bea'
+                                                Get-NameText $wing.Mission | Should -Be 'FF5101'
+                                                (Get-TEntry $students[1] 'FF5201').IsComplete | Should -BeFalse
+                                                @($r.Overrides) | Should -HaveCount 0
+                                }
+
+                                It 'gives a solo lead Direct Support when the only other student has nothing but the solo left' {
+                                                $students = @(
+                                                                New-TestStudent -Name 'Adams, Al' -FormSyllabus -Done $script:FSoloReady
+                                                                New-TestStudent -Name 'Solo, Sal' -FormSyllabus -Done $script:FSoloOnly
+                                                )
+                                                $rows = @(
+                                                                New-TestRow -ETD '2026-10-20 08:00' -Instructor 'Jones, Bob' -Id 'F1' -Student 'Adams, Al' -Mission 'FF5201'
+                                                                New-TestRow -ETD '2026-10-20 08:10' -Instructor 'Lee, Ann' -Id 'F2'
+                                                )
+                                                $r = Invoke-TFill -Schedule $rows -Students $students
+
+                                                (Get-TRow $r 'F2').FilledBy | Should -Be 'DS'
+                                                (Get-TRow $r 'F2').Student | Should -Be 'Need Form SP'
+                                                @(Get-TNotes (Get-TRow $r 'F1')) | Should -Contain 'Wingman: DS'
+                                                (Get-TEntry $students[1] 'FF5201').IsComplete | Should -BeFalse
+                                                @($r.Overrides) | Should -HaveCount 0
+                                }
+
+                                It 'the wingman flies the ride in the lead''s phase: <Lead> lead, <Wing> wing' -TestCases @(
+                                                @{ Lead = 'AA5001'; Wing = 'AA5001'; Other = 'FF5102' }
+                                                @{ Lead = 'FF5102'; Wing = 'FF5102'; Other = 'AA5001' }
+                                ) {
+                                                $students = @(
+                                                                New-TestStudent -Name 'Adams, Al' -FormSyllabus -Done $script:FAAReady
+                                                                New-TestStudent -Name 'Brown, Bea' -FormSyllabus -Done $script:FAAReady
+                                                )
+                                                $rows = @(
+                                                                New-TestRow -ETD '2026-10-20 08:00' -Instructor 'Jones, Bob' -Id 'F1' -Student 'Adams, Al' -Mission $Lead
+                                                                New-TestRow -ETD '2026-10-20 08:10' -Instructor 'Lee, Ann' -Id 'F2'
+                                                )
+                                                $r = Invoke-TFill -Schedule $rows -Students $students
+
+                                                (Get-TRow $r 'F2').FilledBy | Should -Be 'Wing'
+                                                Get-NameText (Get-TRow $r 'F2').Mission | Should -Be $Wing
+                                                (Get-TEntry $students[1] $Other).IsComplete | Should -BeFalse
+                                }
+
+                                It 'an Airmanship lead takes the wingman who can fly an Airmanship ride over one who only has Formation rides' {
+                                                $students = @(
+                                                                New-TestStudent -Name 'Adams, Al' -FormSyllabus -Done $script:FAAReady
+                                                                New-TestStudent -Name 'Brown, Bea' -FormSyllabus -Done $script:FSoloReady
+                                                                New-TestStudent -Name 'Cruz, Cy' -FormSyllabus -Done $script:FAAReady
+                                                )
+                                                $rows = @(
+                                                                New-TestRow -ETD '2026-10-20 08:00' -Instructor 'Jones, Bob' -Id 'F1' -Student 'Adams, Al' -Mission 'AA5001'
+                                                                New-TestRow -ETD '2026-10-20 08:10' -Instructor 'Lee, Ann' -Id 'F2'
+                                                )
+                                                $r = Invoke-TFill -Schedule $rows -Students $students
+
+                                                # Brown's FF5201 would cost the AA vs FF penalty (-50) and an 11-level gap
+                                                Get-NameText (Get-TRow $r 'F2').Student | Should -Be 'Cruz, Cy'
+                                                Get-NameText (Get-TRow $r 'F2').Mission | Should -Be 'AA5001'
+                                }
+                }
+
                 Context 'multi-day crew rest' {
 
                                 It 'blocks an early day-2 line after an engine pick late on day 1 (< 15 hr)' {
@@ -988,8 +1073,8 @@ Describe 'Invoke-FillSchedule' {
 
                                                 $next = ([datetime]'2026-10-21 07:00').ToString('ddd HHmm')
                                                 $prev = ([datetime]'2026-10-20 18:00').ToString('ddd HHmm')
-                                                (Get-TRow $r 'D1').Notes | Should -BeExactly "OVERRIDE: Crew rest 13.0 hr < 15 hr before $next FE3102"
-                                                (Get-TRow $r 'D2').Notes | Should -BeExactly "OVERRIDE: Crew rest 13.0 hr < 15 hr since $prev FT5001"
+                                                (Get-TRow $r 'D1').Notes | Should -BeExactly "OVERRIDE: Only 13.0 hr before their first event the next day ($next FE3102); crew rest needs 15 hr"
+                                                (Get-TRow $r 'D2').Notes | Should -BeExactly "OVERRIDE: Only 13.0 hr since their last event the day before ($prev FT5001); crew rest needs 15 hr"
                                                 @($r.Overrides) | Should -HaveCount 2
                                                 (Get-TEntry $students[0] 'FT5001').IsComplete | Should -BeTrue
                                                 (Get-TEntry $students[0] 'FE3102').IsComplete | Should -BeTrue

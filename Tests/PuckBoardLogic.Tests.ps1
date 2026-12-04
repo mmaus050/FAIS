@@ -340,6 +340,93 @@ Describe 'Puck board, one day at a time (no window)' {
         $pb.Result.FillResult.Stats.NeedSP | Should -Be 1
     }
 
+    It 'after Fill, the callsign boxes show what Export writes: a formation''s FormCallsigns pair, else the IP''s' {
+        Clear-AssessmentCache
+        Initialize-TestBoard -Days @($script:D1) -Sheet $null
+        $pb = Get-PB
+        $pb.Window = [PSCustomObject]@{ DialogResult = $null }
+        $pb.Data.Students = @(
+            New-TestStudent -Name 'Form, Fay' -FormSyllabus -Done @('FI3101|2026-10-10 08:00', 'FF5007|2026-10-12 08:00|Ortiz, Sam', 'FF5008|2026-10-13 08:00|Ortiz, Sam')
+            New-TestStudent -Name 'Adams, Al' -Done 'FI3101|2026-10-15 08:00'
+        )
+        Add-BoardLine -Board $pb.Board -Line @(
+            New-BoardLine -ETD ([datetime]"$($script:D1) 07:00") -SortieType 'Day Local' -Instructor 'Jones, Bob' -Student 'Form, Fay' -Mission 'FF5101' -Id 'C1'
+            New-BoardLine -ETD ([datetime]"$($script:D1) 07:10") -SortieType 'Day Local' -Instructor 'Lee, Ann' -Id 'C2'
+            New-BoardLine -ETD ([datetime]"$($script:D1) 10:00") -SortieType 'Day Local' -Instructor 'Ortiz, Sam' -Callsign 'VIPER' -Num '7' -Id 'C3'
+            New-BoardLine -ETD ([datetime]"$($script:D1) 13:00") -SortieType 'Day Local' -Instructor 'Lee, Ann' -Id 'C4'
+        ) -NoUndo
+        $vm = { param($id) & (Get-Module PuckBoard) { param($l) New-PBLineVM $l } (Get-BoardLine $pb.Board $id) }
+
+        # Before a fill the boxes show what is typed on the line
+        (& $vm 'C1').CallsignText | Should -BeExactly ''
+        (& $vm 'C1').CallsignFontStyle | Should -BeExactly 'Normal'
+
+        InModuleScope PuckBoard { Invoke-PBFill -Scope Day } 6>$null
+        $pb.C.StatusText.Text | Should -BeLike '*Callsigns show what Export writes*'
+        $c1 = & $vm 'C1'
+        "$($c1.CallsignText) $($c1.NumText)" | Should -BeExactly 'HAZE 11'
+        $c1.CallsignForeground | Should -BeExactly '#1E3A8A'
+        $c1.CallsignFontStyle | Should -BeExactly 'Italic'
+        $c1.CallsignToolTip | Should -BeExactly 'Formation lead HAZE 11, with Direct Support on the 0710 line (HAZE 12). This is the callsign Export writes.'
+        $c2 = & $vm 'C2'
+        "$($c2.CallsignText) $($c2.NumText)" | Should -BeExactly 'HAZE 12'
+        $c2.CallsignToolTip | Should -BeExactly 'Direct Support HAZE 12 for the 0700 Form, Fay formation (HAZE 11). This is the callsign Export writes.'
+        $c3 = & $vm 'C3'
+        "$($c3.CallsignText) $($c3.NumText)" | Should -BeExactly 'VIPER 7'
+        $c3.CallsignForeground | Should -BeExactly '#0F172A' -Because 'a typed callsign is shown as typed'
+        $c3.CallsignFontStyle | Should -BeExactly 'Normal'
+        $c4 = & $vm 'C4'
+        "$($c4.CallsignText) $($c4.NumText)" | Should -BeExactly 'TALON 32'
+        $c4.CallsignFontStyle | Should -BeExactly 'Italic'
+        (Get-BoardLine $pb.Board 'C1').Callsign | Should -BeExactly '' -Because 'the preview never writes to the line'
+
+        # Export writes the same callsigns
+        Mock -ModuleName PuckBoard Save-PBBoard { }
+        Mock -ModuleName PuckBoard Show-PBMessage { 'Yes' }
+        InModuleScope PuckBoard { Invoke-PBExport } 6>$null
+        $rows = @($pb.Result.FillResult.Schedule)
+        $rows.Count | Should -Be 4
+        foreach ($row in $rows) {
+            $shown = & $vm ([string]$row.BoardLineId)
+            ('{0} {1}' -f $row.Callsign, $row.Num).Trim() | Should -BeExactly ('{0} {1}' -f $shown.CallsignText, $shown.NumText).Trim() -Because "the $($shown.EtdText) line"
+        }
+    }
+
+    It 'a line whose student breaks a hard rule says OVERRIDE in red on a red-tinted row, and Export names it before writing' {
+        Clear-AssessmentCache
+        Initialize-TestBoard -Days @($script:D1) -Sheet $null
+        $pb = Get-PB
+        $pb.Window = [PSCustomObject]@{ DialogResult = $null }
+        $pb.Data.Students = @($pb.Data.Students) + @(New-TestStudent -Name 'Cruz, Cy' -OnHold -Done 'FI3101|2026-10-15 08:00')
+        Add-BoardLine -Board $pb.Board -Line @(
+            New-BoardLine -ETD ([datetime]"$($script:D1) 07:30") -SortieType 'Day Local' -Instructor 'Jones, Bob' -Student 'Cruz, Cy' -Id 'O1'
+            New-BoardLine -ETD ([datetime]"$($script:D1) 09:00") -SortieType 'Day Local' -Instructor 'Lee, Ann' -Student 'Adams, Al' -Id 'O2'
+        ) -NoUndo
+        Mock -ModuleName PuckBoard Save-PBBoard { }
+        Mock -ModuleName PuckBoard Show-PBMessage { 'No' }
+
+        # The lines are checked if they weren't yet, and the rule break is named before anything is written
+        InModuleScope PuckBoard { Invoke-PBExport } 6>$null
+        $pb.Result | Should -BeNullOrEmpty
+        Should -Invoke -ModuleName PuckBoard Show-PBMessage -Times 1 -Exactly -ParameterFilter {
+            $Text -like '*1 line(s) break a rule and go out flagged OVERRIDE:*- Tue 0730 Cruz, Cy: On hold (HOLD is checked for this student)*' -and $Text -notlike '*Adams, Al:*'
+        }
+
+        $o1 = & (Get-Module PuckBoard) { param($l) New-PBLineVM $l } (Get-BoardLine $pb.Board 'O1')
+        $o1.StudentSubText | Should -BeExactly 'OVERRIDE'
+        $o1.StudentSubForeground | Should -BeExactly '#B91C1C'
+        $o1.StudentSubWeight | Should -BeExactly 'Bold'
+        $o1.RowBackground | Should -BeExactly '#FEF2F2'
+        $o1.RowBorder | Should -BeExactly '#FCA5A5'
+        $o2 = & (Get-Module PuckBoard) { param($l) New-PBLineVM $l } (Get-BoardLine $pb.Board 'O2')
+        $o2.StudentSubText | Should -BeExactly '-> FT5001'
+        $o2.StudentSubForeground | Should -BeExactly '#64748B'
+        $o2.StudentSubWeight | Should -BeExactly 'Normal'
+        $o2.RowBackground | Should -BeExactly '#FFFFFF'
+        InModuleScope PuckBoard { Update-PBCounts }
+        $pb.C.CountsText.Text | Should -BeExactly '2 lines | 2 hardcoded | 1 OVERRIDE (rule broken)'
+    }
+
     It 'Format-PBDays names one day or a range' {
         InModuleScope PuckBoard { Format-PBDays @('2026-10-21') } | Should -BeExactly 'Wed 21 Oct'
         InModuleScope PuckBoard { Format-PBDays @('2026-10-22', '2026-10-20', '2026-10-21') } | Should -BeExactly 'Tue 20 Oct - Thu 22 Oct (3 days)'
@@ -381,7 +468,7 @@ Describe 'Puck board: missions picked by hand, Add Bulk Lines, Update Syllabi (n
         Invoke-Choose 'FT5102 (not opted)'
         Get-L1Mission | Should -BeExactly 'FT5001'
         Should -Invoke -ModuleName PuckBoard Show-PBMessage -Times 1 -Exactly -ParameterFilter {
-            $Title -eq 'Check the mission for Adams, Al' -and $Buttons -eq 'YesNoCancel' -and $Text -like "Adams, Al isn't opted for FT5102.*Not opted for FT5102: FT5001 isn't complete yet*"
+            $Title -eq 'Check the mission for Adams, Al' -and $Buttons -eq 'YesNoCancel' -and $Text -like "Adams, Al can't fly FT5102 right now.*Can't fly FT5102 yet: FT5001 has to be done first*"
         }
         Get-LastStatus | Should -BeExactly '|Mission set to FT5001.'
     }

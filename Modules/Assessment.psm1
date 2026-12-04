@@ -155,14 +155,14 @@ function Get-PlacementAssessment {
                 if ($null -eq $line) { $result.Summary = 'Line not found'; return $result }
                 if (Test-IsReturnSortieType ([string]$line.SortieType)) {
                                 $result.Status = 'Hard'
-                                $result.Violations = @(New-RuleViolation 'RETURN_LINE' 'O&B Return lines are filled from their O&B')
+                                $result.Violations = @(New-RuleViolation 'RETURN_LINE' (Get-ReturnLineMessage))
                                 $result.Summary = 'Return lines follow their O&B'
                                 return $result
                 }
                 $student = Resolve-StudentByName -Students $Data.Students -Name $StudentName
                 if ($null -eq $student) {
                                 $result.Status = 'Hard'
-                                $result.Violations = @(New-RuleViolation 'UNKNOWN_STUDENT' "'$StudentName' is not in MasterData")
+                                $result.Violations = @(New-RuleViolation 'UNKNOWN_STUDENT' "'$StudentName' isn't on MasterData's Students sheet")
                                 $result.Summary = $result.Violations[0].Message
                                 return $result
                 }
@@ -179,6 +179,8 @@ function Get-PlacementAssessment {
                 if (-not $script:AssessCache.Lines.ContainsKey($LineId)) { $script:AssessCache.Lines[$LineId] = @{} }
                 $lineCtx = $script:AssessCache.Lines[$LineId]
                 $isWing = Test-IsPairedWing -Sortie $probe -Schedule $rows
+                # A lead with a wingman paired to it flies a formation ride when it has one (as the fill does)
+                $hasWing = (-not $isWing) -and $null -ne (Get-PinnedWingRow -Sortie $probe -Schedule $rows)
                 $missionArg = if ($MissionName -ne '') { $MissionName } else { $null }
 
                 $hr = Test-HardRules -Student $clone -Sortie $probe -Schedule $rows -Students $Data.Students -Instructors $Data.Instructors `
@@ -186,6 +188,7 @@ function Get-PlacementAssessment {
 
                 $details = New-Object System.Collections.Generic.List[object]
                 $best = $null
+                $bestForm = $null
                 foreach ($er in @($hr.EventResults)) {
                                 $d = [PSCustomObject]@{
                                                 Mission    = $er.Mission
@@ -197,13 +200,14 @@ function Get-PlacementAssessment {
                                                 Notes      = @($er.Notes)
                                 }
                                 if (-not $Quick) {
-                                                $sr = Get-EventScore -Student $clone -Sortie $probe -Evt $er.Event -SoftWeights $Data.SoftWeights -Instructors $Data.Instructors
+                                                $sr = Get-EventScore -Student $clone -Sortie $probe -Evt $er.Event -SoftWeights $Data.SoftWeights -Instructors $Data.Instructors -Formation $er.Formation
                                                 $d.Score = [math]::Round([double]$sr.Score, 1)
                                                 $d.Breakdown = @(foreach ($k in $sr.Breakdown.Keys) { [PSCustomObject]@{ Label = $k; Points = [math]::Round([double]$sr.Breakdown[$k], 1); Text = [string]$sr.Reasons[$k] } })
                                                 $d.Notes = @(@($er.Notes) + @($sr.Notes) | Select-Object -Unique)
                                                 if ($er.Passed -and (-not $isWing -or $d.Type -like '*Form*')) {
                                                                 $cand = [PSCustomObject]@{ Student = $student; Event = $er.Event; Score = $sr.Score; Detail = $d }
                                                                 if (Test-CandidateBetter $cand $best) { $best = $cand }
+                                                                if ($d.Type -like '*Form*' -and (Test-CandidateBetter $cand $bestForm)) { $bestForm = $cand }
                                                 }
                                 }
                                 elseif ($er.Passed -and $null -eq $best) {
@@ -211,6 +215,7 @@ function Get-PlacementAssessment {
                                 }
                                 $details.Add($d)
                 }
+                if ($hasWing -and $null -ne $bestForm) { $best = $bestForm }
 
                 $chosen = $null
                 if ($MissionName -ne '') { $chosen = $details | Where-Object { $_.Mission -ieq $MissionName } | Select-Object -First 1 }
@@ -395,7 +400,7 @@ function Get-MissionAdvice {
 
                 $headline = "$Mission breaks a rule for $name on this line."
                 if ($problems.Count -eq 0) { $headline = "$Mission is fine for $name on this line." }
-                elseif (@($hard | Where-Object { $_.Rule -eq 'NOT_OPTED' }).Count -gt 0) { $headline = "$name isn't opted for $Mission." }
+                elseif (@($hard | Where-Object { $_.Rule -eq 'NOT_OPTED' }).Count -gt 0) { $headline = "$name can't fly $Mission right now." }
                 elseif (@($hard | Where-Object { $_.Rule -eq 'MISSION_NOT_FOUND' }).Count -gt 0) { $headline = "$Mission isn't in $name's syllabus." }
                 elseif (@($hard | Where-Object { $_.Rule -eq 'MISSION_NOT_ELIGIBLE' }).Count -gt 0) { $headline = "$name can't fly $Mission on this line." }
 

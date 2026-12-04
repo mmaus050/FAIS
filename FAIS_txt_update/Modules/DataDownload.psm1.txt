@@ -207,7 +207,10 @@ function IngestData {
                                                 BIT_Y             = $weightRow.BITDays
                                                 CAPBonus          = $weightRow.CAPBonus
                                                 FormLookAhead     = $weightRow.FormLookAhead
+                                                # Formation pairs: always a penalty, whatever the sign typed (Get-FormationPairPoints)
                                                 LevelDifference   = $weightRow.LevelDifference
+                                                # Optional column: an Airmanship (AA) ride flying with a Formation (FF) ride, default -50
+                                                AAvFF             = $weightRow.AAvFF
                                                 CounterContinuity = $weightRow.CounterContinuity
                                                 # Optional column: a blank or missing one uses the default in SoftRules
                                                 NewCounter        = $weightRow.NewCounter

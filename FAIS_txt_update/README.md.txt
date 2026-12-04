@@ -18,7 +18,7 @@ Add `-Trace` to print every scheduling decision to the console. FAIS restarts it
 **What happens:**
 1. **Pre-run pop-ups.** Log any hooked (unsat) or incomplete events from the last schedule, put students on or off hold with **Change Student HOLD status** (checked = on hold), and block students off with **Add Student Absence**, then click **Open Puck Board**. These are saved right away (see *Data in and out*).
 2. **Puck board.** Each day on MasterData's **Schedule** sheet opens as its own tab with its lines (or you paste them from Excel with **Paste lines**, or type them), and you hardcode whoever you want. **Add Student Absence** is on the board too. *(details below)*
-3. **Fill.** The scheduler fills every open line: formation wingmen, direct support and O&B return legs included. **Fill <day>** fills just the day on screen; **Fill all N days** (shown when the board has more than one day) fills them all. Its picks go **on the board** (blue italics, `AUTO`), so you can still drag them between lines, swap them, change missions, add or delete lines, and fill another day: the Fill buttons stay. A line nobody could fly shows **NEED SP** in red. **Clear fill** takes the scheduler's picks off the day on screen (students you hardcoded or moved stay), **Re-fill** does that and fills the day again, and **Ctrl+Z** takes a fill back off.
+3. **Fill.** The scheduler fills every open line: formation wingmen, direct support and O&B return legs included. **Fill <day>** fills just the day on screen; **Fill all N days** (shown when the board has more than one day) fills them all. Its picks go **on the board** (blue italics, `AUTO`), so you can still drag them between lines, swap them, change missions, add or delete lines, and fill another day: the Fill buttons stay. A line nobody could fly shows **NEED SP** in red. Each line's callsign box now shows the callsign Export will write (blue italics; formations take their FormCallsigns pair, see *Formations*), so you can check the pairings first. A hardcoded student who breaks a hard rule shows **OVERRIDE** in red on a red-tinted row. **Clear fill** takes the scheduler's picks off the day on screen (students you hardcoded or moved stay), **Re-fill** does that and fills the day again, and **Ctrl+Z** takes a fill back off.
 4. **Export** (always on the bottom bar). Writes the board **as it stands**: nobody is picked, every student stays where they are (rule breaks flagged `OVERRIDE`), and a line with no student goes out as **NEED SP**. All or nothing: if any part fails, none of the files change. It writes the day on screen and every day you filled since the board opened (the button names them):
    - OutputSchedule: the **MasterSchedule** sheet (first tab). Only the filled days are replaced; other days already exported (today onward) are kept, so you can update **one day at a time**,
    - OutputSchedule: **each student's syllabus tab** (tomorrow's run starts from it),
@@ -26,6 +26,8 @@ Add `-Trace` to print every scheduling decision to the console. FAIS restarts it
    - MasterData: the **String Tracker** sheet, one row per student: 5+, 4, 3, 2 and 1-strings and unique counters, counted from each student's syllabus (the exported rides included). Each category (FT, FF, AA) is counted in mission order; sims, solos and check rides are left out; a non-counter counts only for a student they flew two rides in a row.
 
    It also writes **ATIS.xlsx**: one tab per day (named like `Wednesday. October 21, 2026`). Each tab lists that day's flights in ETD order, then a thick border, then that day's sims (OFT / IFT) in ETD order, in the same columns as MasterSchedule. Each export rebuilds the tabs for the days it covers and keeps every other day's tab, so ATIS builds up a day-by-day history. The file opens on the first day you just exported. Set `WriteAtis = $false` in `$OutputSettings` to turn it off.
+
+   Before anything is written, Export asks to go ahead and lists the lines that break a rule (they go out flagged `OVERRIDE`) with the first reason for each, so nothing is flagged by surprise.
 
    Afterwards a window says what was written (days, line counts, files, unsats cleared, OVERRIDE lines), or, if the export failed, that nothing was written and why. **Open OutputSchedule** and **Open ATIS** open the files.
 
@@ -200,7 +202,7 @@ An absence a student already has (same start and end) is not added twice.
 | **Menu bar** (very top) | Every action in one place, with its key: File (load a day, paste lines, templates, Update Syllabi, Add student absence), Edit (undo, type lines, bulk lines, re-check), **Line** (what can be done to the selected line), Day, Fill, View, Help. |
 | **Fill <day> / Fill all N days** (bottom) | Fill the open lines on the day on screen, or on every day on the board. The picks go on the board to move or change; the buttons stay for the next day. |
 | **Clear fill / Re-fill** (bottom) | Shown when the day on screen has the scheduler's picks: take them off, or take them off and fill again. |
-| **Export** (bottom) | Write the board as it stands (open lines as NEED SP) for the day on screen and every day filled since the board opened. |
+| **Export** (bottom) | Write the board as it stands (open lines as NEED SP) for the day on screen and every day filled since the board opened. It names the lines that go out flagged OVERRIDE before it writes anything. |
 | **Line details** (under the days) | The selected line's student against every rule; **See options** ranks every student for that line. See *Line details* below. |
 | **Colors** (top right) | A small window that says what every color on the board means (also Help > What the colors mean). |
 | **Day tabs** | One tab per day. **Add day** builds several days at once; crew rest is checked across them. |
@@ -211,13 +213,13 @@ An absence a student already has (same start and end) is not added twice.
 - **Moving pucks:** drag between lines to move a puck (hold **Ctrl** to copy). Drop it back on its pool to take it off the line.
 - **Nothing is checked while you drag or hold a student** (it used to color every slot, which was slow).
 - **When you drop a student,** their hard and soft rules are checked once and the line is selected, so the **Line details** panel shows:
-  - hard-rule flags (red ✖), for example `Turn time 2.8 hr < 3.25 hr minimum (vs 0730 FT5103)` or `Not opted for FE3102: FT5001 isn't complete yet` (a sim whose prerequisite is the dollar ride);
+  - hard-rule flags (red ✖), for example `Turn time 2.8 hr < 3.25 hr minimum (vs 0730 FT5103)`, `Can't fly FE3102 yet: FT5001 has to be done first` (a sim whose prerequisite is the dollar ride) or `Only 13.5 hr since their last event the day before (Tue 1730 FT5104); crew rest needs 15 hr`. Each reason says what about the student or the line breaks the rule;
   - warnings, for example `Less than 3.5 hr TT, Flt/CC Approval Required`;
   - the **+ / −** score reasons, spelled out, for example `3 String (zipper over Lee) +10`, `Discontinuity 4, 3 String +4`, `Breaks 2 String w/ Lee −5` or `2 Flights and 2 Sims in last 5 Days −6`.
-- **Rule breaks are allowed.** The line is hardcoded anyway and marked `OVERRIDE: ...` on the output.
+- **Rule breaks are allowed.** The line is hardcoded anyway and marked `OVERRIDE: ...` on the output. On the board you see it before Export: the row is tinted red, the student slot says **OVERRIDE** in red, the counts at the bottom say how many, and Export lists them when it asks to go ahead.
 - **Corner marker** on every hardcoded student: green, amber, red, or grey while checking. Hover for the reasons; right-click for more (explain, take off, *Fly wing to...*, duplicate, delete line).
 - **Mission dropdown:** `(auto)` picks the best-scoring event that passes the rules. Choose an event to hardcode it. After the events the student can fly on the line come the next ones they are **not opted for** yet (marked `(not opted)`), then **Type a mission...** for anything else.
-- **A mission picked or typed in the dropdown that breaks a rule** (not opted, already flown, not in the syllabus, wrong line type) is explained before it goes on, with the mission the scheduler would put there: **Yes** puts the recommended mission on, **No** keeps yours (the line is flagged `OVERRIDE: Not opted for ...` on the output), **Cancel** changes nothing. You always have the final say. A line typed with `sp:` and `m:` in the Add lines box goes on as typed and its rule check shows in Line details straight away.
+- **A mission picked or typed in the dropdown that breaks a rule** (not opted, already flown, not in the syllabus, wrong line type) is explained before it goes on, with the mission the scheduler would put there: **Yes** puts the recommended mission on, **No** keeps yours (the line is flagged `OVERRIDE: Can't fly ... yet: ...` on the output), **Cancel** changes nothing. You always have the final say. A line typed with `sp:` and `m:` in the Add lines box goes on as typed and its rule check shows in Line details straight away.
 - **Keyboard:** arrow keys on a mission dropdown open it; move with the arrows and press **Enter** to pick.
 - **IFT / OFT lines** are never wingmen or direct support.
 
@@ -251,6 +253,24 @@ Click a student in the list to see their full check on the left. **Double-click*
 - **Esc**: let go of a puck you picked up
 - **F5**: re-check everything
 - **Ctrl+Enter**: fill all days; **Ctrl+Shift+Enter**: fill the day on screen
+
+## Formations
+
+A line whose student flies a formation ride (FF or AA) leads a **formation**. The scheduler gives it a **wingman**: another student on an open Day Local line taking off within `FormLookAhead` minutes (22) of it. With nobody to fly wing, the first of those lines becomes **Direct Support** (`Need Form SP`). A wingman you pair yourself (right-click > *Fly wing to...*) is kept as it is.
+
+- **Two formation solos never fly together.** A formation solo (syllabus Type `FormSolo`, e.g. FF5201) has no IP in the student's jet, so the other jet needs one. Putting FF5201 with FF5201 breaks a hard rule: `No IP in either jet: FF5201 is a formation solo, and so is Smith, Al's FF5201 on the 0800 line. A formation needs an IP in at least one jet.` A wingman who has both the solo and a ride with an IP flies the ride with an IP instead (FF5101), and a solo lead with nobody to fly with an IP gets Direct Support.
+- **The wingman flies the same kind of ride as the lead** when they have one: an Airmanship (AA) ride with an AA lead, a Formation (FF) ride with an FF lead.
+- **A pair that doesn't match costs points, on both lines** (each shows in the + / − list):
+
+  | The pair | Score (SoftWeights column) |
+  |---|---|
+  | Rides at different formation levels (the syllabus `Level` column), for example FF5001 with FF5103 | **Formation Level Gap**: `LevelDifference` for each level apart, always taken off, whatever its sign |
+  | An Airmanship (AA) ride with a Formation (FF) ride | **AA vs FF**: `AAvFF`, default −50, always taken off |
+
+  A lead with no wingman yet is scored against the ride another student could fly with it that costs the least, so an AA lead is steered away from times when only FF rides are left to fly with it.
+- **Callsigns.** Each formation takes the next pair on the FormCallsigns sheet (`HAZE 11` lead, `HAZE 12` wing or Direct Support), starting over each day. Once a day is filled, each line's callsign box shows the callsign Export will write, in blue italics: the formation pairs, the IP's callsign on other lines, the O&B's on its return leg. Hover over it to see which formation a line belongs to. A callsign you type stays as typed, except on a formation's lines, which always take their pair.
+
+`AAvFF` is an optional SoftWeights column: leave it out and −50 applies.
 
 ## Files
 
@@ -320,6 +340,9 @@ These are deliberate fixes, so expect some different picks:
 - **Taking an event back only takes back its own SimDebt:** for an event logged incomplete, or a planned event on a day being re-planned. A SimDebt you set by hand in MasterData is no longer recalculated from scratch.
 - **Unsats clear themselves** once the schedule has the right re-sim or flight (see *Data in and out*).
 - **Formation callsigns** restart at the first FormCallsigns pair each day.
+- **The formation level gap is always a penalty,** on both lines of a formation: `LevelDifference` comes off for each level apart, whatever its sign. It used to be (wing level − lead level) × LevelDifference on the wingman only, so a gap one way could earn points.
+- **AA vs FF** (new): an Airmanship ride flying with a Formation ride costs `AAvFF` (−50). The wingman flies the lead's kind of ride (AA with AA, FF with FF) when they have one.
+- **Two formation solos never fly together** (new hard rule, see *Formations*).
 - **Teams day sheets** are replaced when a day is exported again (they used to keep the old lines too).
 - **SimDebt** is written to the MasterData column headed `SimDebt` (column P only when there is no such heading).
 - **Discontinuity score** (new): a Continue String also gets the student's DiscontinuityScore, so students with a lot of 1-strings and counters are kept with an IP first (see *Discontinuity score*).

@@ -156,7 +156,7 @@ Assert-That 'two runs give the same schedule' {
 Assert-That 'a pin that breaks a rule is kept and flagged OVERRIDE' {
     $s = @(New-TestStudent -Name 'Adams, Al' -OnHold -Done 'FI3101|2026-10-15 08:00')
     $r = Invoke-FillSchedule -Schedule @(New-TestRow -ETD '2026-10-20 08:00' -Instructor 'Jones, Bob' -Id 'P' -Student 'Adams, Al') -Students $s -Instructors $ips -SoftWeights $sw 6>$null
-    (Get-Row $r 'P').Notes -like '*OVERRIDE: Student is on hold*'
+    (Get-Row $r 'P').Notes -like '*OVERRIDE: On hold (HOLD is checked for this student)*'
 }
 
 

@@ -2051,6 +2051,104 @@ Describe 'Set-BoardFill / Clear-BoardFill' {
 }
 
 
+Describe 'Get-BoardCallsigns (the callsigns Export writes, shown once a day is filled)' {
+    BeforeAll {
+        # Formation syllabus students with FF5201 / FF5101 to fly (Lead, Lou: FF5102 / AA5001)
+        function New-CsStudents {
+            $done = @('FI3101|2026-10-10 08:00', 'FF5007|2026-10-12 08:00|Ortiz, Sam', 'FF5008|2026-10-13 08:00|Ortiz, Sam')
+            return @(
+                New-TestStudent -Name 'Form, Fay' -FormSyllabus -Done $done
+                New-TestStudent -Name 'Next, Ned' -FormSyllabus -Done $done
+                New-TestStudent -Name 'Wing, Wil' -FormSyllabus -Done $done
+                New-TestStudent -Name 'Lead, Lou' -FormSyllabus -Done (@($done) + @('FF5201|2026-10-14 08:00', 'FF5101|2026-10-15 08:00|Ortiz, Sam'))
+                New-TestStudent -Name 'Auto, Ava' -FormSyllabus -Done $done
+                New-TestStudent -Name 'Solo, Sid' -Done 'FI3101|2026-10-10 08:00'
+                New-TestStudent -Name 'Obi, Ola' -Done 'FI3101|2026-10-10 08:00'
+            )
+        }
+        $script:CsStudents = New-CsStudents
+        $script:CsBoard = New-TB
+        # Two formations whose look-ahead windows overlap (07:00, 07:05), a sim line and a late open line,
+        # a wingman paired by hand to its lead (08:00), a single-ship ride, an (auto) line and an O&B
+        $script:CsL = [ordered]@{
+            L1  = New-TL -At '2026-10-20 07:00' -IP 'Jones, Bob' -Student 'Form, Fay' -Mission 'FF5101' -Callsign 'VIPER' -Num '1'
+            L3  = New-TL -At '2026-10-20 07:05' -IP 'Ortiz, Sam' -Student 'Next, Ned' -Mission 'FF5101'
+            S1  = New-TL -At '2026-10-20 07:08' -Type 'OFT'
+            L2  = New-TL -At '2026-10-20 07:10' -IP 'Lee, Ann'
+            L4  = New-TL -At '2026-10-20 07:15' -IP 'Leech, Tom'
+            L6  = New-TL -At '2026-10-20 07:40' -IP 'Lee, Ann'
+            L8  = New-TL -At '2026-10-20 08:00' -IP 'Jones, Bob' -Student 'Wing, Wil' -Mission 'FF5101'
+            L9  = New-TL -At '2026-10-20 08:00' -IP 'Lee, Ann' -Student 'Lead, Lou' -Mission 'FF5102'
+            L10 = New-TL -At '2026-10-20 09:00' -IP 'Ortiz, Sam' -Student 'Solo, Sid' -Mission 'FT5001'
+            L11 = New-TL -At '2026-10-20 10:00' -IP 'Lee, Ann' -Student 'Auto, Ava'
+        }
+        $script:CsL.L8.WingOfLineId = $script:CsL.L9.Id
+        Add-TL $script:CsBoard @($script:CsL.Values)
+        $ob = Add-TOB $script:CsBoard '2026-10-20 11:00' 'Ortiz, Sam'
+        $ob.OB.Student = 'Obi, Ola'
+        $ob.OB.Mission = 'FT5001'
+        $ob.OB.Callsign = 'SLAM'
+        $ob.OB.Num = '5'
+        $script:CsL.OB = $ob.OB
+        $script:CsL.Ret = $ob.Ret
+        # What the checks report for the (auto) line: Auto, Ava flies FF5201 there
+        $script:CsAuto = @{ ($script:CsL.L11.Id) = 'FF5201' }
+
+        function Get-Cs {
+            param ([hashtable]$Auto = $script:CsAuto)
+            return (Get-BoardCallsigns -Board $script:CsBoard -Day '2026-10-20' -Students $script:CsStudents -Instructors $script:IPs -Formations (New-TestFormations) -AutoMissions $Auto)
+        }
+        # One line's entry as 'HAZE 11 Lead L2' (the other line of the pair by its key above)
+        function Format-Cs {
+            param ($Map, [string]$Key)
+            $info = $Map[$script:CsL[$Key].Id]
+            $pair = ''
+            foreach ($k in $script:CsL.Keys) { if ($info.PairId -and $script:CsL[$k].Id -eq $info.PairId) { $pair = $k } }
+            return ('{0} {1} {2} {3}' -f $info.Callsign, $info.Num, $info.Kind, $pair).Trim()
+        }
+    }
+
+    It 'formation leads take the FormCallsigns pairs in ETD order; the wingman, else Direct Support, gets the second' {
+        $m = Get-Cs
+        Format-Cs $m 'L1' | Should -BeExactly 'HAZE 11 Lead L2' -Because 'a formation replaces the callsign typed on the lead'
+        Format-Cs $m 'L2' | Should -BeExactly 'HAZE 12 DS L1'
+        Format-Cs $m 'L3' | Should -BeExactly 'HAZE 21 Lead L4' -Because 'the 0710 line is already Direct Support for the 0700 formation'
+        Format-Cs $m 'L4' | Should -BeExactly 'HAZE 22 DS L3'
+        # Four FormCallsigns entries: the third formation starts over at the first pair
+        Format-Cs $m 'L9' | Should -BeExactly 'HAZE 11 Lead L8'
+        Format-Cs $m 'L8' | Should -BeExactly 'HAZE 12 Wing L9'
+        Format-Cs $m 'L11' | Should -BeExactly 'HAZE 21 Lead' -Because 'no open line takes off within the look-ahead'
+    }
+
+    It 'other lines keep a typed callsign, else take the IP''s; a return leg flies with its O&B''s' {
+        $m = Get-Cs
+        Format-Cs $m 'L6' | Should -BeExactly 'TALON 32 IP' -Because 'it takes off after both look-aheads'
+        Format-Cs $m 'S1' | Should -BeExactly 'IP' -Because 'a sim line is never Direct Support, and SIM IP has no callsign'
+        Format-Cs $m 'L10' | Should -BeExactly 'TALON 34 IP'
+        Format-Cs $m 'OB' | Should -BeExactly 'SLAM 5 Typed'
+        Format-Cs $m 'Ret' | Should -BeExactly 'SLAM 5 Return OB'
+    }
+
+    It 'a line with a student and no mission leads a formation only when -AutoMissions gives it a formation ride' {
+        Format-Cs (Get-Cs -Auto @{}) 'L11' | Should -BeExactly 'TALON 32 IP'
+        Format-Cs (Get-Cs -Auto @{ ($script:CsL.L11.Id) = 'FF5101' }) 'L11' | Should -BeExactly 'HAZE 21 Lead'
+        Format-Cs (Get-Cs -Auto @{ ($script:CsL.L10.Id) = 'FF5101' }) 'L10' | Should -BeExactly 'TALON 34 IP' -Because 'a mission on the line wins over -AutoMissions'
+    }
+
+    It 'gives every line the callsign Export writes (the engine on the board as it stands)' {
+        $m = Get-Cs
+        $rows = @(ConvertTo-ScheduleRows -Board $script:CsBoard)
+        $r = Invoke-FillSchedule -Schedule $rows -Students (New-CsStudents) -Instructors $script:IPs -SoftWeights (New-TestSoftWeights) -Formations (New-TestFormations) -NoAutoFill 3>$null 6>$null
+        @($r.Schedule).Count | Should -Be 12
+        foreach ($row in $r.Schedule) {
+            $info = $m[[string]$row.BoardLineId]
+            ('{0} {1}' -f $row.Callsign, $row.Num).Trim() | Should -BeExactly ('{0} {1}' -f $info.Callsign, $info.Num).Trim() -Because "the $($row.ETD) $($row.SortieType) line"
+        }
+        Get-NameText (@($r.Schedule | Where-Object { $_.BoardLineId -eq $script:CsL.L11.Id })[0].Mission) | Should -BeExactly 'FF5201' -Because 'the engine picks the ride the checks report for the (auto) line'
+    }
+}
+
+
 Describe 'Test-BoardReadyToFill' {
     It 'an empty board says so' {
         $w = @(Test-BoardReadyToFill -Board (New-TB) -Students $script:Stu -Instructors $script:IPs)
@@ -2298,6 +2396,6 @@ Describe 'Add Student Absence: times, pasted names and the absences' {
         [void](Add-StudentAbsences -Absences $r.Absences -Students @($a))
         Clear-AssessmentCache
         $check = Get-PlacementAssessment -Board $board -LineId $board.Lines[0].Id -StudentName 'Adams, Amy' -Data $data
-        @($check.Violations | Where-Object { $_.Rule -eq 'ABSENCE' } | ForEach-Object { $_.Message }) | Should -Be @('Unavailable 0800-0900 (Dentist); sortie window 0830-1230')
+        @($check.Violations | Where-Object { $_.Rule -eq 'ABSENCE' } | ForEach-Object { $_.Message }) | Should -Be @('Absent 0800-0900 (Dentist), and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)')
     }
 }

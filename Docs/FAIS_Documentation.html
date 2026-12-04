@@ -515,7 +515,8 @@ wins.</td>
 <tr class="even">
 <td><strong>OVERRIDE</strong></td>
 <td>Note written on a line whose pinned student breaks a hard rule.
-Allowed, but visible.</td>
+Allowed, but visible: on the board the row is tinted red before Export,
+and Export lists them.</td>
 </tr>
 <tr class="odd">
 <td><strong>Counter</strong></td>
@@ -570,6 +571,17 @@ experienced IP.</td>
 <tr class="odd">
 <td><strong>Wingman</strong></td>
 <td>A second student flying formation with a formation lead.</td>
+</tr>
+<tr class="even">
+<td><strong>Formation solo</strong></td>
+<td>A formation ride the student flies with no IP in their jet (syllabus
+Type <code>FormSolo</code>, e.g. FF5201). The other jet needs an IP, so
+two formation solos never fly together.</td>
+</tr>
+<tr class="odd">
+<td><strong>Airmanship (AA) / Formation (FF)</strong></td>
+<td>The two kinds of formation ride. A formation’s two jets should fly
+the same kind (§17).</td>
 </tr>
 <tr class="even">
 <td><strong>DS (Direct support)</strong></td>
@@ -923,6 +935,25 @@ still checking.</td>
 <td>No student could fly the line.</td>
 </tr>
 <tr class="odd">
+<td>Student slot</td>
+<td>red <strong>OVERRIDE</strong> under the name</td>
+<td>The student breaks a hard rule here: the line goes out flagged
+<code>OVERRIDE</code>.</td>
+</tr>
+<tr class="even">
+<td>Whole row</td>
+<td>red tint</td>
+<td>Same: a hardcoded student who breaks a hard rule, so you can see it
+before Export.</td>
+</tr>
+<tr class="odd">
+<td>Callsign box</td>
+<td>blue italics</td>
+<td>After a fill: the callsign Export will write, worked out by FAIS (a
+formation’s FormCallsigns pair, else the IP’s). A callsign you typed
+shows as typed.</td>
+</tr>
+<tr class="even">
 <td>Student puck</td>
 <td>green / amber / grey</td>
 <td>Available / has an unsat or absence / on hold.</td>
@@ -941,8 +972,8 @@ anything else.</p>
 not in the syllabus, wrong line type), FAIS explains why and offers the
 mission it would choose: <strong>Yes</strong> = use the recommended one,
 <strong>No</strong> = keep yours (flagged
-<code>OVERRIDE: Not opted for ...</code>), <strong>Cancel</strong> = no
-change.</p>
+<code>OVERRIDE: Can't fly ... yet: ...</code>), <strong>Cancel</strong>
+= no change.</p>
 <h2 id="7-typing-lines-keys-and-shortcuts">§7 Typing lines, keys and
 shortcuts</h2>
 <p><strong>The Add lines box:</strong></p>
@@ -1078,9 +1109,23 @@ change things, and fill again.</li>
 italics, <code>AUTO</code>). You can drag them, swap them, change
 missions.</li>
 <li>A line nobody can fly shows <strong>NEED SP</strong> in red.</li>
+<li><strong>Callsigns.</strong> Once a day is filled, each line’s
+callsign box shows the callsign Export will write, in blue italics: a
+formation lead and its wingman or direct support take their
+FormCallsigns pair (§17), other lines the IP’s callsign, a return leg
+its O&amp;B’s. Hover for which formation a line belongs to. So you can
+check the pairings before Export. A callsign you type stays as typed,
+except on a formation’s lines, which always take their pair (as Export
+does).</li>
+<li><strong>Rule breaks show before Export.</strong> A hardcoded student
+who breaks a hard rule has a red corner marker,
+<strong>OVERRIDE</strong> in red under their name and a red-tinted row.
+The counts at the bottom say how many
+(<code>1 OVERRIDE (rule broken)</code>).</li>
 <li>The status line sums it up: <em>“Filled Wed 21 Oct: the scheduler
 put 18 student(s) on (2 wingmen), 3 return legs, 1 line(s) with no
-student (NEED SP), 0 override flag(s).”</em></li>
+student (NEED SP), 0 override flag(s) (tinted red). Callsigns show what
+Export writes.”</em></li>
 <li>If filling this day makes a line on <strong>another day you already
 exported</strong> break a rule, the status line says <em>HEADS UP</em>
 and names it (§9).</li>
@@ -1119,9 +1164,11 @@ stands</strong>. Nobody new is picked; every student stays where they
 are. Rule breaks are flagged <code>OVERRIDE</code>. A line with no
 student goes out as <strong>NEED SP</strong>.</p>
 <p>It writes the day on screen <strong>and</strong> every day you filled
-since the board opened (the button names them). <strong>All or
-nothing:</strong> every file is backed up first and put back if any part
-fails.</p>
+since the board opened (the button names them). Before anything is
+written it asks to go ahead, and lists the lines that break a rule and
+go out flagged <code>OVERRIDE</code> (with the first reason for each)
+and how many lines go out as NEED SP. <strong>All or nothing:</strong>
+every file is backed up first and put back if any part fails.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -1160,7 +1207,8 @@ FALSE where the schedule cleans them up.</td>
 <td>Any absence Add Student Absence couldn’t save earlier.</td>
 </tr>
 <tr class="even">
-<td><strong>ATIS.xlsx</strong> (Teams folder picked in RUNME.ps1, else Desktop)</td>
+<td><strong>ATIS.xlsx</strong> (Teams folder picked in RUNME.ps1, else
+Desktop)</td>
 <td>One tab per exported day (<code>Wednesday. October 21, 2026</code>):
 flights in ETD order, a thick border, then sims. Other days’ tabs are
 kept.</td>
@@ -1399,51 +1447,51 @@ rules (about the student and the time)</h3>
 <td>1</td>
 <td>No ETD (<code>BAD_ETD</code>)</td>
 <td>The line has no valid time.</td>
-<td><code>Line has no valid ETD ('')</code></td>
+<td><code>This line's ETD ('') isn't a time FAIS can read</code></td>
 </tr>
 <tr class="even">
 <td>2</td>
 <td>Return line (<code>RETURN_LINE</code>)</td>
 <td>The line is an O&amp;B Return. They’re filled from their O&amp;B,
 never on their own.</td>
-<td><code>O&amp;B Return lines are filled from their O&amp;B</code></td>
+<td><code>Return leg of an O&amp;B: the student on the O&amp;B flies it back, so it is never filled on its own</code></td>
 </tr>
 <tr class="odd">
 <td>3</td>
 <td>On hold (<code>ON_HOLD</code>)</td>
 <td><code>OnHold</code> is TRUE.</td>
-<td><code>Student is on hold</code></td>
+<td><code>On hold (HOLD is checked for this student)</code></td>
 </tr>
 <tr class="even">
 <td>4</td>
 <td>Absence (<code>ABSENCE</code>)</td>
 <td>An active absence overlaps <strong>ETD − 1.5 hr to ETD + 2.5
 hr</strong>.</td>
-<td><code>Unavailable 0900-1130 (Dentist); sortie window 0830-1230</code></td>
+<td><code>Absent 0900-1130 (Dentist), and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)</code></td>
 </tr>
 <tr class="odd">
 <td>5</td>
 <td>CAP on O&amp;B (<code>CAP_OB</code>)</td>
 <td>CAP student on an O&amp;B.</td>
-<td><code>CAP students can't fly O&amp;Bs</code></td>
+<td><code>CAP student, and CAP students don't fly O&amp;Bs</code></td>
 </tr>
 <tr class="even">
 <td>6</td>
 <td>CAP single turn (<code>CAP_SINGLE_TURN</code>)</td>
 <td>CAP student already flies a flight that day (sims don’t count).</td>
-<td><code>CAP student already flies today (0730 FT5003)</code></td>
+<td><code>CAP student who already flies today (0730 FT5003); CAP students fly once a day</code></td>
 </tr>
 <tr class="odd">
 <td>7</td>
 <td>Triple turn (<code>TRIPLE_TURN</code>)</td>
 <td>Already 2 events that day.</td>
-<td><code>Already has 2 events today (...) - triple turn</code></td>
+<td><code>Already has 2 events today (0730 FT5003, 1100 FE3102); a third in one day is not allowed</code></td>
 </tr>
 <tr class="even">
 <td>8</td>
 <td>O&amp;B not only event (<code>OB_NOT_ONLY_EVENT</code>)</td>
 <td>An O&amp;B when the student already has an event that day.</td>
-<td><code>O&amp;B must be the day's only event (has 0730 FT5003)</code></td>
+<td><code>Already has an event today (0730 FT5003), and an O&amp;B has to be the student's only event that day</code></td>
 </tr>
 <tr class="odd">
 <td>9</td>
@@ -1455,57 +1503,60 @@ hr</strong>.</td>
 <td>10</td>
 <td>Duty day (<code>DUTY_DAY</code>)</td>
 <td>More than <strong>9 hr</strong> between the day’s events.</td>
-<td><code>Duty day: 9.5 hr between 0700 and 1630 events (&gt; 9 hr max)</code></td>
+<td><code>Duty day too long: 9.5 hr from the 0700 event to the 1630 event (9 hr max)</code></td>
 </tr>
 <tr class="odd">
 <td>11</td>
 <td>Return-leg turn / duty (<code>RETURN_TURN_TIME</code>,
 <code>RETURN_DUTY_DAY</code>)</td>
 <td>The same two checks for an O&amp;B’s return leg.</td>
-<td><code>Return leg 1315: turn time 3.0 hr &lt; 3.25 hr (vs ...)</code></td>
+<td><code>Return leg 1315: turn time 3.0 hr &lt; 3.25 hr (vs ...)</code>,
+<code>Duty day too long: the 1615 return leg is 9.5 hr from the 0645 FT5003 (9 hr max)</code></td>
 </tr>
 <tr class="even">
 <td>12</td>
 <td>Crew rest (<code>CREW_REST</code>)</td>
 <td>Less than <strong>15 hr</strong> since yesterday’s last event (ETD
 to ETD).</td>
-<td><code>Crew rest 13.5 hr &lt; 15 hr since Tue 1730 FT5004</code></td>
+<td><code>Only 13.5 hr since their last event the day before (Tue 1730 FT5004); crew rest needs 15 hr</code></td>
 </tr>
 <tr class="odd">
 <td>13</td>
 <td>Crew rest next day (<code>CREW_REST_NEXT</code>)</td>
 <td>Less than <strong>15 hr</strong> before tomorrow’s first event
 (multi-day boards). Only the day’s last event is checked.</td>
-<td><code>Crew rest 14.0 hr &lt; 15 hr before Thu 0700 ...</code></td>
+<td><code>Only 14.0 hr before their first event the next day (Thu 0700 FT5005); crew rest needs 15 hr</code></td>
 </tr>
 <tr class="even">
 <td>14</td>
 <td>Experienced IP (<code>EXP_IP</code>)</td>
 <td>CAP or international student on a Day Local / O&amp;B with an IP
 whose <code>IsExperienced</code> is FALSE.</td>
-<td><code>CAP student needs an experienced IP (Lee isn't)</code></td>
+<td><code>CAP student, and Lee, Ann isn't marked as an experienced IP (CAP students need one)</code></td>
 </tr>
 <tr class="odd">
 <td>15</td>
 <td>Unsat sim (<code>UNSAT_SIM</code>)</td>
 <td><code>UnsatSim</code> TRUE and the line is a Day Local /
 O&amp;B.</td>
-<td><code>Unsat sim on record - no Day Local/O&amp;B until a re-sim in an OFT</code></td>
+<td><code>Last sim was unsatisfactory: no flights until a re-sim in an OFT</code></td>
 </tr>
 <tr class="even">
 <td>16</td>
 <td>Unsat flight (<code>UNSAT_FLIGHT</code>)</td>
 <td><code>UnsatFlight</code> TRUE and the line is an OFT / IFT.</td>
-<td><code>Unsat flight on record - no OFT/IFT until re-fly</code></td>
+<td><code>Last flight was unsatisfactory: no sims until they fly again</code></td>
 </tr>
 <tr class="odd">
 <td>17</td>
 <td>No eligible event (<code>NO_ELIGIBLE_EVENT</code>)</td>
 <td>Nothing in the syllabus is opted and fits this line type.</td>
-<td><code>No eligible Day Local events (next: FE4002 OFT, ...)</code></td>
+<td><code>Nothing they can fly on a Day Local line: next up is FE4002 (OFT sim)</code></td>
 </tr>
 </tbody>
 </table>
+<p>Each reason says what about the student or the line breaks the rule,
+in plain words, so it can be read without knowing the rule’s code.</p>
 <p><strong>Warnings</strong> (shown amber, never block): - Turn time
 3.25–3.5 hr: <code>Less than 3.5 hr TT, Flt/CC Approval Required</code>.
 - 6–9 hr between events:
@@ -1517,66 +1568,89 @@ rules (about one event on this line)</h3>
 least one event passes.</p>
 <table>
 <colgroup>
-<col style="width: 50%" />
-<col style="width: 50%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
 </colgroup>
 <thead>
 <tr class="header">
 <th>Rule (code)</th>
 <th>Fails when</th>
+<th>Example message</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td><code>NOT_OPTED</code></td>
 <td>You chose an event the student isn’t opted for (already complete, or
-a prereq isn’t). <em>e.g.</em>
-<code>Not opted for FE3102: FT5001 isn't complete yet</code>.</td>
+a prereq isn’t).</td>
+<td><code>Can't fly FE3102 yet: FT5001 has to be done first</code>,
+<code>FT5102 is already complete</code></td>
 </tr>
 <tr class="even">
 <td><code>MISSION_NOT_ELIGIBLE</code></td>
 <td>You chose an event that can’t go on this line (wrong type, pinned
 elsewhere, no O&amp;B second leg).</td>
+<td><code>FE3102 is an OFT sim, which can't go on a Day Local line</code></td>
 </tr>
 <tr class="odd">
 <td><code>MISSION_NOT_FOUND</code></td>
 <td>The mission you typed isn’t in the student’s syllabus.</td>
+<td><code>XX1234 isn't in Smith, Al's syllabus</code></td>
 </tr>
 <tr class="even">
 <td><code>FORM_ON_OB</code></td>
 <td>A formation event on an O&amp;B.</td>
+<td><code>FF5101 is a formation ride, and O&amp;Bs are flown single-ship</code></td>
 </tr>
 <tr class="odd">
 <td><code>CHECK_ON_OB</code></td>
 <td>A check ride on an O&amp;B.</td>
+<td><code>FT5190 is a checkride, and checkrides aren't flown on O&amp;Bs</code></td>
 </tr>
 <tr class="even">
 <td><code>OB_NO_SECOND_LEG</code></td>
 <td>An O&amp;B event with no flyable event left for the return.</td>
+<td><code>An O&amp;B takes two rides, and after FT5190 there is no ride left for the return leg</code></td>
 </tr>
 <tr class="odd">
 <td><code>OB_RETURN_CHECK</code></td>
 <td>The return leg would be a check ride.</td>
+<td><code>The return leg would have to be FT5190, a checkride, and checkrides aren't flown on O&amp;Bs</code></td>
 </tr>
 <tr class="even">
 <td><code>CHECK_SAME_IP</code></td>
 <td>Check ride with an IP who already flew with the student (evaluator
 independence).</td>
+<td><code>FT5190 is a checkride, and Lee, Ann already flew with this student (FT5104 27 Feb); a checkride needs an IP who hasn't</code></td>
 </tr>
 <tr class="odd">
 <td><code>CHECK_NEEDS_CHECK_IP</code></td>
 <td>Check ride with an IP whose <code>IsCheck</code> is FALSE.</td>
+<td><code>FT5190 is a checkride, and Lee, Ann isn't a check pilot</code></td>
 </tr>
 <tr class="even">
+<td><code>FORM_SOLO_PAIR</code></td>
+<td>A formation solo (syllabus Type <code>FormSolo</code>, e.g. FF5201)
+whose other jet is a formation solo too: neither jet would have an IP.
+The other jet is the lead the wingman search offers the line to, the
+lead a wing is paired to, or the wing paired to a lead (§17).</td>
+<td><code>No IP in either jet: FF5201 is a formation solo, and so is Smith, Al's FF5201 on the 0800 line. A formation needs an IP in at least one jet.</code></td>
+</tr>
+<tr class="odd">
 <td><code>FORM_NO_WING_LINE</code></td>
 <td>A formation lead with no open Day Local line within
 <strong>FormLookAhead</strong> minutes (22 by default) for a wingman or
 DS.</td>
+<td><code>FF5101 is a formation ride and needs a second jet, but no open Day Local line takes off within 22 min of this one</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>FORM_PREFER_SINGLE</code></td>
-<td><em>(Advisory, doesn’t block)</em> No other student can fly
-formation here, but another can fly single-ship.</td>
+<td><em>(Advisory)</em> No other student can fly formation here (with an
+IP, when the lead’s ride is a formation solo), but another can fly
+single-ship. The scheduler skips the formation ride; on a hardcoded line
+it is a warning (amber), not an OVERRIDE.</td>
+<td><code>No other student is up for a formation ride, and another student can fly single-ship here instead</code></td>
 </tr>
 </tbody>
 </table>
@@ -1715,6 +1789,21 @@ limit.</td>
 <td>An IFT event in an OFT slot.</td>
 </tr>
 <tr class="odd">
+<td><strong>Formation Level Gap</strong></td>
+<td><code>LevelDifference</code></td>
+<td>− |weight| × levels apart</td>
+<td>A formation ride whose other jet flies a ride at a different
+syllabus <code>Level</code> (FF5001 with FF5103). Always a penalty,
+whatever the sign typed, on both lines of the pair (§17).</td>
+</tr>
+<tr class="even">
+<td><strong>AA vs FF</strong></td>
+<td><code>AAvFF</code> (optional)</td>
+<td>− |weight| (default −50)</td>
+<td>An Airmanship (AA) ride flying formation with a Formation (FF) ride,
+on both lines (§17).</td>
+</tr>
+<tr class="odd">
 <td><strong>Exhaustion</strong></td>
 <td><code>ExhaustMult</code>, <code>ExhaustDays</code></td>
 <td>(2 × flights + sims) × mult</td>
@@ -1755,9 +1844,10 @@ before), up to <code>BITDays</code>.</td>
 <pre><code>ContString 25   String4 -20   String5 -60   Zipper -3   NonCounter 5 (no longer used)
 BreakString -10 ExhaustMult -0.25  ExhaustDays 5   BITPerDay 6   BITDays 5
 CAPBonus 5      FormLookAhead 22   LevelDifference -10   CounterContinuity 5
-OFTIFTPen -10   DollarRideBonus 10 TransSimRatio 2   FormSimRatio 3.3333   SimStopMult 3</code></pre>
+OFTIFTPen -10   DollarRideBonus 10 TransSimRatio 2   FormSimRatio 3.3333   SimStopMult 3
+AAvFF -50</code></pre>
 <p>Optional columns you can add: <code>NewCounter</code>,
-<code>Disc1String</code>, <code>DiscCounter</code>,
+<code>AAvFF</code>, <code>Disc1String</code>, <code>DiscCounter</code>,
 <code>Disc3PlusString</code>. A blank or missing cell uses the default
 in the table above (0 if none is listed).</p>
 <blockquote>
@@ -1767,8 +1857,9 @@ Priority, CAP Bonus. - <strong>Instructor continuity (AETCI):</strong>
 Continue String, String 4/5, Break String, Zipper, String Swap, Counter
 Continuity, New Counter, Discontinuity. - <strong>Balance sims and
 flights:</strong> Sim Debt (flight / sim), OFT/IFT Mismatch. -
-<strong>Don’t overwork anyone:</strong> Exhaustion. - <strong>Your
-override:</strong> Student Priority.</p>
+<strong>Formations that fly well together:</strong> Formation Level Gap,
+AA vs FF. - <strong>Don’t overwork anyone:</strong> Exhaustion. -
+<strong>Your override:</strong> Student Priority.</p>
 </blockquote>
 <p>§33 works a full example by hand.</p>
 <h2 id="15-strings-and-counters">§15 Strings and counters</h2>
@@ -2043,18 +2134,22 @@ contains “Form”) as a lead:</p>
 <li><strong>Callsigns.</strong> The lead takes the next pair on the
 <strong>FormCallsigns</strong> sheet (<code>HAZE 11</code> lead,
 <code>HAZE 12</code> wing). Each formation uses two entries; the list
-restarts at the first pair <strong>each day</strong>.</li>
+restarts at the first pair <strong>each day</strong>. A callsign typed
+on a formation’s lines is replaced by the pair.</li>
 <li><strong>Look for open lines</strong> within
 <strong>FormLookAhead</strong> minutes (22) of the lead’s ETD that a
 wingman can fly: open local flying lines (Day Local). Never an OFT /
 IFT, an O&amp;B or a return leg.</li>
 <li><strong>Look for a student wingman</strong> on those lines: anyone
-(not the lead) with an opted formation event who passes the hard rules
-there. Score each with the soft rules, plus <strong>(wing level − lead
-level) × LevelDifference</strong> (from the syllabus <code>Level</code>
-column). With LevelDifference −10, a wingman far ahead of the lead loses
-points. The best becomes the wingman (<code>Wing</code>), noted
-<code>Wingman to &lt;lead&gt;</code>.</li>
+(not the lead) with a formation ride they could fly there. Each of their
+formation rides is checked against the hard rules <strong>with the lead
+as the other jet</strong>, so a formation solo is never offered to a
+solo lead (<code>FORM_SOLO_PAIR</code>). The wingman flies the first
+ride that passes <strong>in the lead’s phase</strong> (an AA ride with
+an AA lead, an FF ride with an FF lead), else the first that passes, in
+syllabus order. Each is scored with the soft rules, the formation pair
+points included (below). The best becomes the wingman
+(<code>Wing</code>), noted <code>Wingman to &lt;lead&gt;</code>.</li>
 <li><strong>No student wingman →</strong> the soonest open line becomes
 <strong>Direct Support</strong>: student <code>Need Form SP</code>,
 noted <code>Direct Support for &lt;lead&gt;</code>.</li>
@@ -2064,9 +2159,43 @@ noted <code>Direct Support for &lt;lead&gt;</code>.</li>
 <p>On the board you can also pair a wing yourself: right-click a
 hardcoded student and choose <strong>Fly wing to…</strong>. A paired
 wing satisfies the lead’s formation check.</p>
+<p><strong>Formation solos.</strong> A formation solo (syllabus Type
+<code>FormSolo</code>, e.g. FF5201) has no IP in the student’s jet, so
+the other jet needs one: two formation solos never fly together
+(<code>FORM_SOLO_PAIR</code>, §13). The rule checks the pair however it
+was made: the wingman search, or a wing you paired with <em>Fly wing
+to…</em> (then both lines are flagged). When the other line’s mission is
+<code>(auto)</code>, its student’s first formation ride there is the one
+checked. A solo lead only counts other students who would fly with an
+IP; with none, the other jet is Direct Support (an IP), or
+<code>FORM_PREFER_SINGLE</code> applies when someone could fly
+single-ship instead.</p>
+<p><strong>Formation pair points.</strong> Both jets should fly the same
+kind of ride at about the same point in the syllabus. On
+<strong>both</strong> lines of a pair (lead and wing): -
+<strong>Formation Level Gap:</strong> − |<code>LevelDifference</code>|
+for each level apart (the syllabus <code>Level</code> column). FF5001
+(level 1) with FF5103 (level 11) and LevelDifference −10 costs each
+student −100. The sign typed doesn’t matter: it is always a penalty. -
+<strong>AA vs FF:</strong> an Airmanship (AA) ride with a Formation (FF)
+ride costs − |<code>AAvFF</code>| (−50 when the column is blank or
+missing).</p>
+<p>The lead is scored against its wingman’s ride when the board has them
+paired; with no wingman yet, against the formation ride another student
+could fly with it that costs the least. So an AA lead loses points at a
+time when only FF rides are left to fly with it, and a second AA student
+is chosen over an FF one as its wingman. The + / − list says which ride
+it was scored against, for example
+<code>Flies with Brown, Bea's FF5103: formation levels 1 and 11, 10 apart</code>
+or
+<code>No Airmanship partner available: Airmanship ride AA5001 would fly with Brown, Bea's Formation ride FF5101</code>.</p>
+<p><strong>On the board.</strong> Once a day is filled, the callsign
+boxes show the callsigns Export will write
+(<code>Get-BoardCallsigns</code>, the same pairing Export does): blue
+italics, with a tooltip naming the other line of the formation.</p>
 <p>The hard rule <code>FORM_NO_WING_LINE</code> (§13) stops the
 scheduler choosing a formation event when there’s no line for a wing at
-all. <code>FORM_PREFER_SINGLE</code> warns when nobody else can fly
+all. <code>FORM_PREFER_SINGLE</code> stops it when nobody else can fly
 formation but someone could fly single-ship.</p>
 <h2 id="18-obs-and-return-legs">§18 O&amp;Bs and return legs</h2>
 <p>An <strong>O&amp;B</strong> (out-and-back) is two lines: the O&amp;B
@@ -2349,6 +2478,12 @@ so the real line is never half-assigned.</li>
 one line each way.</li>
 <li><code>Pair-FormationWingman</code> (§17),
 <code>Schedule-ReturnLeg</code> (§18).</li>
+<li>Formation pairs (§17): <code>Get-FormationLineContext</code> (open
+wing lines, and the formation rides other students could fly),
+<code>Test-IsFormSoloEvent</code>, <code>Get-FormationPairPoints</code>
+(Level gap and AA vs FF), <code>Resolve-FormationPartnerMission</code>
+(the other jet’s ride), <code>Select-WingEventResult</code> (the
+wingman’s ride, in the lead’s phase first).</li>
 <li><code>Trace-SchedulingDecision</code>: the <code>-Trace</code>
 output.</li>
 </ul>
@@ -2421,7 +2556,10 @@ here.</li>
 <code>ConvertTo-ScheduleRows</code> (lines → engine rows),
 <code>ConvertFrom-ScheduleRows</code> (rows → lines),
 <code>Set-BoardFill</code> / <code>Clear-BoardFill</code>,
-<code>Test-BoardReadyToFill</code>.</li>
+<code>Test-BoardReadyToFill</code>, <code>Get-BoardCallsigns</code> (the
+callsigns Export will write, worked out the way the engine does: typed,
+the IP’s, FormCallsigns pairs for formations, the O&amp;B’s for a return
+leg).</li>
 <li><strong>One day at a time:</strong> reading sheet days, banner
 logic, <code>Get-PublishedContextRows</code> (exported days as fixed
 context), <code>Split-FillResult</code> (separate the filled days from
@@ -2592,6 +2730,18 @@ selected line; <code>DetailsTimer</code> (30 ms) fills the See options
 list a few students at a time.</li>
 <li><strong>Fill / Export</strong> call <code>Invoke-PBScheduler</code>
 (§24) behind a busy overlay with a progress bar.</li>
+<li><strong>Callsign preview.</strong> Once a day is filled
+(<code>PB.FillDays</code>), <code>Get-PBDayCallsigns</code> asks
+<code>Get-BoardCallsigns</code> for that day’s callsigns, using the
+checks’ <code>(auto)</code> rides for lines with no mission. It is
+cached per board version and redrawn when a check finds a different
+<code>(auto)</code> ride (it decides whether a line leads a
+formation).</li>
+<li><strong>Overrides.</strong> <code>Test-PBLineOverride</code> is true
+when the line’s check says <code>Hard</code>: the row is tinted red and
+the student slot says OVERRIDE. Export’s question lists them with
+<code>Get-PBOverrideLines</code>, which checks any line not checked
+since the last change first.</li>
 <li><strong>Dialogs:</strong> <code>LoadDayDialog.xaml</code>,
 <code>BulkLinesDialog.xaml</code>, <code>AbsenceDialog.xaml</code>,
 <code>ExportResultDialog.xaml</code>.</li>
@@ -2624,7 +2774,9 @@ the rest.</li>
 <li>pending absences,</li>
 <li>ATIS.</li>
 </ul></li>
-<li>Teams copy (<code>PublishToTeams</code>, on): <code>TESTING ATIS NOT OFFICIAL.xlsx</code> in the RUNME Teams folder.</li>
+<li>Teams copy (<code>PublishToTeams</code>, on):
+<code>TESTING ATIS NOT OFFICIAL.xlsx</code> in the RUNME Teams
+folder.</li>
 <li>Reopen the workbooks FAIS closed (<code>ReopenExcel</code>).</li>
 </ol>
 <hr />
@@ -2728,15 +2880,17 @@ Blank rows and repeated heading rows are skipped.</p>
 <code>NonCounter</code>, <code>BreakString</code>,
 <code>ExhaustMult</code>, <code>ExhaustDays</code>,
 <code>BITPerDay</code>, <code>BITDays</code>, <code>CAPBonus</code>,
-<code>FormLookAhead</code>, <code>LevelDifference</code>,
-<code>CounterContinuity</code>, <code>OFTIFTPen</code>,
+<code>FormLookAhead</code>, <code>LevelDifference</code> (always a
+penalty, §17), <code>CounterContinuity</code>, <code>OFTIFTPen</code>,
 <code>DollarRideBonus</code>, <code>TransSimRatio</code>,
 <code>FormSimRatio</code>, <code>SimStopMult</code>, optional
-<code>NewCounter</code>, <code>Disc1String</code>,
-<code>DiscCounter</code>, <code>Disc3PlusString</code>.</p>
+<code>NewCounter</code>, <code>AAvFF</code> (default −50),
+<code>Disc1String</code>, <code>DiscCounter</code>,
+<code>Disc3PlusString</code>.</p>
 <h3 id="formcallsigns">FormCallsigns</h3>
 <p><code>Callsign</code>, <code>Num</code>, in lead/wing pairs
-(<code>HAZE 11</code>, <code>HAZE 12</code>, …).</p>
+(<code>HAZE 11</code>, <code>HAZE 12</code>, …). The board shows each
+line’s callsign once its day is filled (§8).</p>
 <h3 id="studentabsences">StudentAbsences</h3>
 <p><code>Student</code>, <code>StartTime</code>, <code>EndTime</code>,
 <code>Reason</code>, <code>IsActive</code>. Only active rows with both
@@ -2762,9 +2916,9 @@ exported days in it change. - <strong>One tab per student</strong>
 ETD and IsComplete for what they’ve done (and what’s been scheduled).
 This is where each run <strong>starts</strong> from. FAIS writes only
 the changed cells, so your own columns and formatting are safe.</p>
-<p><strong>ATIS.xlsx</strong> (the Teams folder picked in RUNME.ps1 and saved in
-<code>TeamsLocation.txt</code> next to FAIS.ps1; the Desktop when there is none or
-it can't be found): one tab per exported day,
+<p><strong>ATIS.xlsx</strong> (the Teams folder picked in RUNME.ps1 and
+saved in <code>TeamsLocation.txt</code> next to FAIS.ps1; the Desktop
+when there is none or it can’t be found): one tab per exported day,
 flights in ETD order, a thick border, then sims. Rebuilt for the
 exported days; other tabs kept.</p>
 <h2 id="29-what-is-read-and-written-and-when">§29 What is read and
@@ -2930,7 +3084,9 @@ later</td>
 <tr class="odd">
 <td><code>TeamsFolder</code>, <code>TeamsFileName</code></td>
 <td>RUNME folder, <code>TESTING ATIS NOT OFFICIAL.xlsx</code></td>
-<td>Where (<code>TeamsFolder</code> comes from <code>TeamsLocation.txt</code>; blank, so no Teams copy, when that folder can't be found)</td>
+<td>Where (<code>TeamsFolder</code> comes from
+<code>TeamsLocation.txt</code>; blank, so no Teams copy, when that
+folder can’t be found)</td>
 </tr>
 </tbody>
 </table>
@@ -3123,6 +3279,10 @@ you haven’t edited updates itself; otherwise the blue banner asks.</p>
 <p><strong>“Formation lead but no wingman.”</strong> Add a Day Local
 line within 22 minutes of the lead, or pair one yourself with
 right-click &gt; <em>Fly wing to…</em>.</p>
+<p><strong>“Check the formation pairings before Export.”</strong> Fill
+the day: the callsign boxes show every formation’s FormCallsigns pair
+(hover one to see the other line), and a red row is a pair that breaks a
+rule, such as two formation solos (<code>FORM_SOLO_PAIR</code>).</p>
 <p><strong>“I want to tune the scoring.”</strong> Change values on the
 SoftWeights sheet, save, and restart FAIS. Use <code>-Trace</code> and
 See options to see the effect.</p>
@@ -3479,54 +3639,58 @@ refresh <code>FAIS_txt_update\</code> with the changed files as
 <td>§8, §26, §29</td>
 </tr>
 <tr class="odd">
-<td>Formations / wingmen</td>
-<td>§17</td>
+<td>Formations / wingmen / formation solos</td>
+<td>§13 (<code>FORM_SOLO_PAIR</code>), §17</td>
 </tr>
 <tr class="even">
+<td>Callsigns</td>
+<td>§8, §17, §27</td>
+</tr>
+<tr class="odd">
 <td>Hard rules</td>
 <td>§13</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Line details / See options</td>
 <td>§8</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>O&amp;B / return legs</td>
 <td>§18</td>
 </tr>
-<tr class="odd">
-<td>OVERRIDE</td>
-<td>§12, §13, §36</td>
-</tr>
 <tr class="even">
+<td>OVERRIDE</td>
+<td>§6, §8, §12, §13, §36</td>
+</tr>
+<tr class="odd">
 <td>Pre-run pop-ups</td>
 <td>§5</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Scoring / soft rules</td>
 <td>§14, §33</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Selection process</td>
 <td>§12, §24, §32</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Sim debt</td>
 <td>§16</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Strings / counters / zipper</td>
 <td>§15</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Tie-breaks</td>
 <td>§20</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Unsats</td>
 <td>§19</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Update Syllabi</td>
 <td>§10</td>
 </tr>

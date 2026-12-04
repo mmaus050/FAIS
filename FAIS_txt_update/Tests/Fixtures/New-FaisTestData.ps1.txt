@@ -45,6 +45,36 @@ function New-TestSyllabus {
                 })
 }
 
+# Formation syllabus for the formation pair rules: Formation (FF) rides with a formation solo
+# (FF5201, Type FormSolo, opted together with FF5101 after FF5008) and Airmanship (AA) rides,
+# each with its formation Level
+function New-TestFormSyllabus {
+                $rows = @(
+                                @{ ID = 1; Mission = 'FI3101'; Prereqs = '0';      Type = 'IFT';       Level = 0 }
+                                @{ ID = 2; Mission = 'FF5007'; Prereqs = 'FI3101'; Type = 'Formation'; Level = 7 }
+                                @{ ID = 3; Mission = 'FF5008'; Prereqs = 'FF5007'; Type = 'Formation'; Level = 8 }
+                                @{ ID = 4; Mission = 'FF5201'; Prereqs = 'FF5008'; Type = 'FormSolo';  Level = 8 }
+                                @{ ID = 5; Mission = 'FF5101'; Prereqs = 'FF5008'; Type = 'Formation'; Level = 9 }
+                                @{ ID = 6; Mission = 'FF5102'; Prereqs = 'FF5101'; Type = 'Formation'; Level = 10 }
+                                @{ ID = 7; Mission = 'AA5001'; Prereqs = 'FF5101'; Type = 'Formation'; Level = 19 }
+                                @{ ID = 8; Mission = 'AA5002'; Prereqs = 'AA5001'; Type = 'Formation'; Level = 20 }
+                )
+                return @(foreach ($r in $rows) {
+                                [PSCustomObject]@{
+                                                SyllabusID = $r.ID
+                                                Mission    = $r.Mission
+                                                Prereqs    = $r.Prereqs
+                                                Instructor = ''
+                                                ETD        = ''
+                                                Type       = $r.Type
+                                                IsCheck    = $false
+                                                IsComplete = $false
+                                                NumOpting  = 0
+                                                Level      = $r.Level
+                                }
+                })
+}
+
 # -Done: array of 'Mission|yyyy-MM-dd HH:mm|Instructor' strings (Instructor defaults to SIM IP)
 function New-TestStudent {
                 param (
@@ -59,10 +89,12 @@ function New-TestStudent {
                                 [double]$Priority = 0,
                                 [double]$SimDebt = 0,
                                 [double]$DiscontinuityScore = 0,
-                                [array]$Absences = @()
+                                [array]$Absences = @(),
+                                # The formation syllabus (New-TestFormSyllabus) instead of the ten-event one
+                                [switch]$FormSyllabus
                 )
 
-                $syl = New-TestSyllabus
+                $syl = if ($FormSyllabus) { New-TestFormSyllabus } else { New-TestSyllabus }
                 foreach ($spec in $Done) {
                                 $d = @($spec -split '\|')
                                 $m = $syl | Where-Object { $_.Mission -eq $d[0] } | Select-Object -First 1

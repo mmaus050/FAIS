@@ -235,7 +235,7 @@ Describe 'Get-PlacementAssessment: status and result shape' {
                                 Get-RuleList $a | Should -Be 'ON_HOLD'
                                 $v = Get-Viol $a 'ON_HOLD'
                                 $v.Severity | Should -Be 'Hard'
-                                $v.Message | Should -Be 'Student is on hold'
+                                $v.Message | Should -Be 'On hold (HOLD is checked for this student)'
                                 $a.Summary | Should -Be 'Hold, Hal -> 0730 Day Local: FT5001 +20.0, 1 rule flag'
                 }
 
@@ -244,7 +244,7 @@ Describe 'Get-PlacementAssessment: status and result shape' {
                                 $a = Get-Assess $board 'L1' 'Hold, Hal' (New-AsData @($hold))
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'ON_HOLD,ABSENCE'
-                                (Get-Viol $a 'ABSENCE').Message | Should -Be 'Unavailable 0700-0900 (Dentist); sortie window 0600-1000'
+                                (Get-Viol $a 'ABSENCE').Message | Should -Be 'Absent 0700-0900 (Dentist), and this line needs them 0600-1000 (1.5 hr before the ETD to 2.5 hr after)'
                                 $a.Summary | Should -Be 'Hold, Hal -> 0730 Day Local: FT5001 +20.0, 2 rule flags'
                 }
 
@@ -252,7 +252,7 @@ Describe 'Get-PlacementAssessment: status and result shape' {
                                 $a = Get-Assess $board 'L3' 'Able, Amy' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'NO_ELIGIBLE_EVENT'
-                                (Get-Viol $a 'NO_ELIGIBLE_EVENT').Message | Should -Be 'No eligible OFT events (next: FT5001 Single)'
+                                (Get-Viol $a 'NO_ELIGIBLE_EVENT').Message | Should -Be 'Nothing they can fly on an OFT line: next up is FT5001 (single-ship ride)'
                                 $a.AutoMission | Should -Be ''
                                 $a.Mission | Should -Be ''
                                 $a.Score | Should -BeNullOrEmpty
@@ -271,7 +271,7 @@ Describe 'Get-PlacementAssessment: status and result shape' {
                                                 $a.Status | Should -Be 'Hard'
                                                 Get-RuleList $a | Should -Be 'RETURN_LINE'
                                                 $a.Violations[0].Severity | Should -Be 'Hard'
-                                                $a.Violations[0].Message | Should -Be 'O&B Return lines are filled from their O&B'
+                                                $a.Violations[0].Message | Should -Be 'Return leg of an O&B: the student on the O&B flies it back, so it is never filled on its own'
                                                 $a.Summary | Should -Be 'Return lines follow their O&B'
                                                 $a.AutoMission | Should -Be ''
                                                 @($a.EventDetails).Count | Should -Be 0
@@ -282,8 +282,8 @@ Describe 'Get-PlacementAssessment: status and result shape' {
                                 $a = Get-Assess $board 'L1' 'Nobody, Ned' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'UNKNOWN_STUDENT'
-                                $a.Violations[0].Message | Should -Be "'Nobody, Ned' is not in MasterData"
-                                $a.Summary | Should -Be "'Nobody, Ned' is not in MasterData"
+                                $a.Violations[0].Message | Should -Be "'Nobody, Ned' isn't on MasterData's Students sheet"
+                                $a.Summary | Should -Be "'Nobody, Ned' isn't on MasterData's Students sheet"
                                 $a.StudentName | Should -Be 'Nobody, Ned'
                 }
 
@@ -353,7 +353,7 @@ Describe 'Get-PlacementAssessment: auto mission and explicit -MissionName' {
                                 $ff = Get-Detail $a 'FF5201'
                                 $ft.Passed | Should -BeFalse
                                 (@($ft.Violations) | ForEach-Object { $_.Rule }) -join ',' | Should -Be 'CHECK_SAME_IP'
-                                @($ft.Violations)[0].Message | Should -Be 'Evaluator Jones, Bob already flew with this student (FT5104 26 Feb)'
+                                @($ft.Violations)[0].Message | Should -Be "FT5190 is a checkride, and Jones, Bob already flew with this student (FT5104 26 Feb); a checkride needs an IP who hasn't"
                                 $ft.Score | Should -BeGreaterThan $ff.Score
                                 $ff.Passed | Should -BeTrue
                                 $a.AutoMission | Should -Be 'FF5201'
@@ -365,7 +365,7 @@ Describe 'Get-PlacementAssessment: auto mission and explicit -MissionName' {
                                 $a = Get-Assess $board 'C2' 'Chk, Cal' $chkData
                                 $ft = Get-Detail $a 'FT5190'
                                 (@($ft.Violations) | ForEach-Object { $_.Rule }) -join ',' | Should -Be 'CHECK_SAME_IP,CHECK_NEEDS_CHECK_IP'
-                                (@($ft.Violations) | ForEach-Object { $_.Message }) -join '|' | Should -Be "Evaluator Lee, Ann already flew with this student (FT5001 23 Feb)|Checkride needs a Check IP (Lee, Ann isn't)"
+                                (@($ft.Violations) | ForEach-Object { $_.Message }) -join '|' | Should -Be "FT5190 is a checkride, and Lee, Ann already flew with this student (FT5001 23 Feb); a checkride needs an IP who hasn't|FT5190 is a checkride, and Lee, Ann isn't a check pilot"
                                 # nothing passes: no auto mission, the first event is shown, and it is Hard
                                 $a.AutoMission | Should -Be ''
                                 $a.Mission | Should -Be 'FF5201'
@@ -380,7 +380,7 @@ Describe 'Get-PlacementAssessment: auto mission and explicit -MissionName' {
                                 $v = Get-Viol $a 'NOT_OPTED'
                                 $v.Severity | Should -Be 'Hard'
                                 $v.Mission | Should -Be 'FT5102'
-                                $v.Message | Should -Be "Not opted for FT5102: FT5001 isn't complete yet"
+                                $v.Message | Should -Be "Can't fly FT5102 yet: FT5001 has to be done first"
                                 $d = Get-Detail $a 'FT5102'
                                 $d | Should -Not -BeNullOrEmpty
                                 $d.Passed | Should -BeFalse
@@ -395,8 +395,8 @@ Describe 'Get-PlacementAssessment: auto mission and explicit -MissionName' {
                 }
 
                 It 'explains why an explicit mission is ineligible: <Mission> on <LineId>' -TestCases @(
-                                @{ LineId = 'C1'; Mission = 'FE3102'; Rule = 'NOT_OPTED'; Expected = 'Not opted for FE3102: already complete' }
-                                @{ LineId = 'C3'; Mission = 'FT5001'; Rule = 'MISSION_NOT_ELIGIBLE'; Expected = "FT5001 isn't eligible here (Type Single not allowed on OFT)" }
+                                @{ LineId = 'C1'; Mission = 'FE3102'; Rule = 'NOT_OPTED'; Expected = 'FE3102 is already complete' }
+                                @{ LineId = 'C3'; Mission = 'FT5001'; Rule = 'MISSION_NOT_ELIGIBLE'; Expected = "FT5001 is a single-ship ride, which can't go on an OFT line" }
                 ) {
                                 param ($LineId, $Mission, $Rule, $Expected)
                                 $a = Get-Assess $board $LineId 'Able, Amy' $data -Mission $Mission
@@ -515,7 +515,7 @@ Describe "Get-PlacementAssessment: the student's other pins" {
                                 $a = Get-Assess $b 'D2' 'Able, Amy' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'CREW_REST'
-                                (Get-Viol $a 'CREW_REST').Message | Should -Be 'Crew rest 13.0 hr < 15 hr since Tue 1800 FT5001'
+                                (Get-Viol $a 'CREW_REST').Message | Should -Be 'Only 13.0 hr since their last event the day before (Tue 1800 FT5001); crew rest needs 15 hr'
                                 $a.Mission | Should -Be 'FT5102'
                 }
 
@@ -545,7 +545,7 @@ Describe "Get-PlacementAssessment: the student's other pins" {
                                 $a = Get-Assess $b 'T1' 'Able, Amy' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'TRIPLE_TURN'
-                                (Get-Viol $a 'TRIPLE_TURN').Message | Should -Be 'Already has 2 events today (0700 FT5001, 1000 FT5102) - triple turn'
+                                (Get-Viol $a 'TRIPLE_TURN').Message | Should -Be 'Already has 2 events today (0700 FT5001, 1000 FT5102); a third in one day is not allowed'
                                 $a.Mission | Should -Be 'FT5103'
                 }
 
@@ -570,7 +570,7 @@ Describe "Get-PlacementAssessment: the student's other pins" {
                                 $a = Get-Assess $b 'R1' 'Able, Amy' $data
                                 Get-RuleList $a | Should -Be 'TURN_TIME,NO_ELIGIBLE_EVENT'
                                 (Get-Viol $a 'TURN_TIME').Message | Should -Be 'Turn time 2.5 hr < 3.25 hr minimum (vs 1000 FT5001)'
-                                (Get-Viol $a 'NO_ELIGIBLE_EVENT').Message | Should -Be 'No eligible Day Local events (syllabus complete or waiting on reserved events)'
+                                (Get-Viol $a 'NO_ELIGIBLE_EVENT').Message | Should -Be 'Nothing left to schedule: the syllabus is done, or the next events are already on other lines'
                                 @($a.EligibleEvents).Count | Should -Be 0
                                 $a.Summary | Should -Be 'Able, Amy -> 0730 Day Local: no event, 2 rule flags'
                 }
@@ -583,7 +583,7 @@ Describe "Get-PlacementAssessment: the student's other pins" {
                                 $a = Get-Assess $b 'D1' 'Able, Amy' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'CREW_REST_NEXT'
-                                (Get-Viol $a 'CREW_REST_NEXT').Message | Should -Be 'Crew rest 13.0 hr < 15 hr before Wed 0700'
+                                (Get-Viol $a 'CREW_REST_NEXT').Message | Should -Be 'Only 13.0 hr before their first event the next day (Wed 0700); crew rest needs 15 hr'
                 }
 
                 It "checks an O&B target's return leg against a later pin" {
@@ -592,7 +592,7 @@ Describe "Get-PlacementAssessment: the student's other pins" {
                                 $a = Get-Assess $b $ob.Id 'Able, Amy' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'OB_NOT_ONLY_EVENT,RETURN_TURN_TIME'
-                                (Get-Viol $a 'OB_NOT_ONLY_EVENT').Message | Should -Be "O&B must be the day's only event (has 1200)"
+                                (Get-Viol $a 'OB_NOT_ONLY_EVENT').Message | Should -Be "Already has an event today (1200), and an O&B has to be the student's only event that day"
                                 (Get-Viol $a 'RETURN_TURN_TIME').Message | Should -Be 'Return leg 1000: turn time 2.0 hr < 3.25 hr (vs 1200)'
                 }
 
@@ -918,7 +918,7 @@ Describe 'Get-PlacementAssessment: formation leads and wings' {
                                 $a = Get-Assess $board 'F1' 'Lead, Lou' $data
                                 $a.Status | Should -Be 'Hard'
                                 Get-RuleList $a | Should -Be 'FORM_NO_WING_LINE'
-                                (Get-Viol $a 'FORM_NO_WING_LINE').Message | Should -Be 'No open Day Local line within 22 min for a wingman/DS'
+                                (Get-Viol $a 'FORM_NO_WING_LINE').Message | Should -Be 'FF5201 is a formation ride and needs a second jet, but no open Day Local line takes off within 22 min of this one'
                                 (Get-Detail $a 'FF5201').Passed | Should -BeFalse
                                 $a.AutoMission | Should -Be ''
                                 $a.Mission | Should -Be 'FF5201'
@@ -1033,7 +1033,7 @@ Describe 'Get-PlacementAssessment: formation leads and wings' {
                                 Get-RuleList $a | Should -Be 'FORM_PREFER_SINGLE'
                                 $v = Get-Viol $a 'FORM_PREFER_SINGLE'
                                 $v.Severity | Should -Be 'Advisory'
-                                $v.Message | Should -Be 'No formation wingman available; another student can fly single-ship here'
+                                $v.Message | Should -Be 'No other student is up for a formation ride, and another student can fly single-ship here instead'
                                 $a.Mission | Should -Be 'FF5201'
                 }
 }
@@ -1151,7 +1151,7 @@ Describe 'Get-AssessmentLines' {
                                 $b = New-AsBoard @(@{ Id = 'G1'; ETD = '2026-03-03 07:30'; Type = 'Day Local'; IP = 'Jones, Bob' })
                                 $lines = @(Get-AssessmentLines (Get-Assess $b 'G1' 'Chk, Cal' (New-AsData @($chk))))
                                 (@($lines | Where-Object { $_.Kind -eq 'Info' }) | ForEach-Object { $_.Text }) -join "`n" | Should -Be (@(
-                                                'Other events: FF5201 blocked (No open Day Local line within 22 min for a wingman/DS)',
+                                                'Other events: FF5201 blocked (FF5201 is a formation ride and needs a second jet, but no open Day Local line takes off within 22 min of this one)',
                                                 $script:FooterText
                                 ) -join "`n")
                 }
@@ -1167,8 +1167,8 @@ Describe 'Get-AssessmentLines' {
                                 $d = New-AsData @($lead, $hold, (New-TestStudent -Name 'Able, Amy' -Done $script:AbleDone))
                                 $warn = @(Get-AssessmentLines (Get-Assess $b 'G1' 'Lead, Lou' $d))
                                 $hard = @(Get-AssessmentLines (Get-Assess $b 'G1' 'Hold, Hal' $d))
-                                (Get-LineText $warn) -contains 'Warn|No formation wingman available; another student can fly single-ship here' | Should -BeTrue
-                                (Get-LineText $hard) -contains 'Hard|Student is on hold' | Should -BeTrue
+                                (Get-LineText $warn) -contains 'Warn|No other student is up for a formation ride, and another student can fly single-ship here instead' | Should -BeTrue
+                                (Get-LineText $hard) -contains 'Hard|On hold (HOLD is checked for this student)' | Should -BeTrue
                                 $warn[0].Kind | Should -Be 'Title'
                 }
 }
@@ -1417,13 +1417,13 @@ Describe 'Choosing a mission by hand: Get-MissionChoiceTexts / ConvertFrom-Missi
                                 $req = Get-Assess $board 'C1' 'Able, Amy' $data -Mission 'FT5102'
                                 $a = Get-MissionAdvice -Requested $req -Auto $auto -Mission 'FT5102'
                                 $a.NeedsConfirm | Should -BeTrue
-                                @($a.Problems) | Should -Be @("Not opted for FT5102: FT5001 isn't complete yet")
+                                @($a.Problems) | Should -Be @("Can't fly FT5102 yet: FT5001 has to be done first")
                                 $a.Suggested | Should -BeExactly 'FT5001'
                                 $a.Buttons | Should -BeExactly 'YesNoCancel'
                                 $a.Title | Should -BeExactly 'Check the mission for Able, Amy'
                                 $lines = @($a.Text -split "`n")
-                                $lines[0] | Should -BeExactly "Able, Amy isn't opted for FT5102."
-                                $lines | Should -Contain "  X  Not opted for FT5102: FT5001 isn't complete yet"
+                                $lines[0] | Should -BeExactly "Able, Amy can't fly FT5102 right now."
+                                $lines | Should -Contain "  X  Can't fly FT5102 yet: FT5001 has to be done first"
                                 $lines | Should -Contain 'Recommended: FT5001, the mission the scheduler would put here (score +20.0).'
                                 $lines | Should -Contain 'Yes = put FT5001 on the line (recommended)'
                                 $lines | Should -Contain 'No = keep FT5102 anyway (it is flagged OVERRIDE on the output)'
@@ -1491,6 +1491,6 @@ Describe 'Choosing a mission by hand: Get-MissionChoiceTexts / ConvertFrom-Missi
                                 $auto = Get-Assess $board 'C3' 'Able, Amy' $data
                                 $req = Get-Assess $board 'C3' 'Able, Amy' $data -Mission 'FE3102'
                                 $a = Get-MissionAdvice -Requested $req -Auto $auto -Mission 'FE3102'
-                                @($a.Problems) | Should -Be @('Not opted for FE3102: already complete')
+                                @($a.Problems) | Should -Be @('FE3102 is already complete')
                 }
 }

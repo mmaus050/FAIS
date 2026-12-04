@@ -171,7 +171,8 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding StudentText}" Foreground="{Binding StudentForeground}" FontWeight="{Binding StudentWeight}"
                                            FontStyle="{Binding StudentFontStyle}" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
-                                <TextBlock Text="{Binding StudentSubText}" Foreground="#64748B" FontSize="10" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding StudentSubText}" Foreground="{Binding StudentSubForeground}" FontWeight="{Binding StudentSubWeight}"
+                                           FontSize="10" Margin="6,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                             <Polygon Points="0,0 11,0 11,11" Fill="{Binding MarkerBrush}" HorizontalAlignment="Right" VerticalAlignment="Top"
                                      Margin="0,-3,-14,0" IsHitTestVisible="False"/>
@@ -185,9 +186,11 @@
 
                     <StackPanel Grid.Column="6" Orientation="Horizontal">
                         <TextBox Tag="CallsignBox" Style="{StaticResource CellBox}" Width="64" Text="{Binding CallsignText, Mode=OneWay}"
-                                 IsReadOnly="{Binding ReadOnlyFields}" ToolTip="{Binding CallsignToolTip}"/>
+                                 IsReadOnly="{Binding ReadOnlyFields}" ToolTip="{Binding CallsignToolTip}"
+                                 Foreground="{Binding CallsignForeground}" FontStyle="{Binding CallsignFontStyle}"/>
                         <TextBox Tag="NumBox" Style="{StaticResource CellBox}" Width="38" Text="{Binding NumText, Mode=OneWay}"
-                                 IsReadOnly="{Binding ReadOnlyFields}"/>
+                                 IsReadOnly="{Binding ReadOnlyFields}" ToolTip="{Binding CallsignToolTip}"
+                                 Foreground="{Binding CallsignForeground}" FontStyle="{Binding CallsignFontStyle}"/>
                     </StackPanel>
 
                     <TextBox Grid.Column="7" Tag="NotesBox" Style="{StaticResource CellBox}" Text="{Binding NotesText, Mode=OneWay}"
