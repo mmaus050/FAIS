@@ -16,8 +16,8 @@ Add `-Trace` to print every scheduling decision to the console. FAIS restarts it
 **You can leave Excel open.** If MasterData or OutputSchedule is open in Excel, FAIS saves it before reading it (so edits you have not saved yet are read too), and saves and closes it before writing it (so there is no "file is open" error), then opens it again afterwards. You only see a "file is open" box if Excel can't be reached, for example while a cell is still being edited.
 
 **What happens:**
-1. **Pre-run pop-ups.** Log any hooked (unsat) or incomplete events from the last schedule, put students on or off hold with **Change Student HOLD status** (checked = on hold), and block students off with **Add Student Absence**, then click **Open Puck Board**. These are saved right away (see *Data in and out*).
-2. **Puck board.** Each day on MasterData's **Schedule** sheet opens as its own tab with its lines (or you paste them from Excel with **Paste lines**, or type them), and you hardcode whoever you want. **Add Student Absence** is on the board too. *(details below)*
+1. **Pre-run pop-ups.** Log any hooked (unsat) or incomplete events from the last schedule, put students on or off hold with **Change Student HOLD status** (checked = on hold), block students off with **Add Student Absence**, and add students new to the pipeline with **Add Students**, then click **Open Puck Board**. These are saved right away (see *Data in and out*).
+2. **Puck board.** Each day on MasterData's **Schedule** sheet opens as its own tab with its lines (or you paste them from Excel with **Paste lines**, or type them), and you hardcode whoever you want. **Add Student Absence** and **Add Students** are on the board too. *(details below)*
 3. **Fill.** The scheduler fills every open line: formation wingmen, direct support and O&B return legs included. **Fill <day>** fills just the day on screen; **Fill all N days** (shown when the board has more than one day) fills them all. Its picks go **on the board** (blue italics, `AUTO`), so you can still drag them between lines, swap them, change missions, add or delete lines, and fill another day: the Fill buttons stay. A line nobody could fly shows **NEED SP** in red. Each line's callsign box now shows the callsign Export will write (blue italics; formations take their FormCallsigns pair, see *Formations*), so you can check the pairings first. A hardcoded student who breaks a hard rule shows **OVERRIDE** in red on a red-tinted row. **Clear fill** takes the scheduler's picks off the day on screen (students you hardcoded or moved stay), **Re-fill** does that and fills the day again, and **Ctrl+Z** takes a fill back off.
 4. **Export** (always on the bottom bar). Writes the board **as it stands**: nobody is picked, every student stays where they are (rule breaks flagged `OVERRIDE`), and a line with no student goes out as **NEED SP**. All or nothing: if any part fails, none of the files change. It writes the day on screen and every day you filled since the board opened (the button names them):
    - OutputSchedule: the **MasterSchedule** sheet (first tab). Only the filled days are replaced; other days already exported (today onward) are kept, so you can update **one day at a time**,
@@ -37,13 +37,14 @@ Closing the board without exporting writes nothing (only the pre-run pop-ups hav
 
 | When | Reads | Writes |
 |---|---|---|
-| Start | MasterData: Schedule (see *MasterData's Schedule sheet*), Instructors, Students (first 100), SoftWeights, FormCallsigns, StudentAbsences. OutputSchedule: each student's tab (a student with no tab starts from the MasterData Syllabus sheet). Workbooks open in Excel are saved first. | Nothing |
+| Start | MasterData: Schedule (see *MasterData's Schedule sheet*), Instructors, Students (the first 200; with more, a window says who was left out), SoftWeights, FormCallsigns, StudentAbsences. OutputSchedule: each student's tab (a student with no tab starts from the MasterData Syllabus sheet). Workbooks open in Excel are saved first. | Nothing |
 | **Log Hooked Event** | | MasterData: UnsatSim or UnsatFlight = TRUE |
 | **Log Incomplete Event** | | MasterData: SimDebt and DiscontinuityScore (only that event's part comes off). OutputSchedule: that event's cells on the student's tab |
 | **Change Student HOLD status** | | MasterData: OnHold = TRUE or FALSE for the students you changed |
 | Puck board and fill | MasterData's Schedule sheet again whenever MasterData is saved; **Load a day...** reads it (or the last exported MasterSchedule) fresh; **Paste lines** reads what you copied in Excel (no file) | Nothing (the board's own autosave in `Boards\` aside) |
 | **Update Syllabi** | The training file you pick (flying schedule or Big Board) | OutputSchedule: the changed events' cells on the students' tabs (a student with no tab gets one). MasterData: SimDebt, DiscontinuityScore |
 | **Add Student Absence** | | MasterData: a line on StudentAbsences for each student (Student, StartTime, EndTime, Reason, IsActive = TRUE) |
+| **Add Students** | | MasterData: a row on Students for each new student (the next SPKey, SPName, IsCAP, IsInternational, Priority 1, the rest FALSE / 0) and their name on the String Tracker (OutputSchedule's when it has one). OutputSchedule: a blank syllabus tab for each |
 | **Export** | | OutputSchedule: MasterSchedule (the day on screen and the days filled), student tabs. MasterData: SimDebt, DiscontinuityScore, unsat resets, String Tracker, and any absence **Add Student Absence** could not save. ATIS: the exported days' tabs |
 
 - **MasterSchedule is the only sheet of OutputSchedule that is rewritten**, and only the exported days in it change (ATIS rebuilds the tabs of the days it exports). A student's tab is updated in place: only the Instructor, ETD and IsComplete cells of events that changed are written, so your own columns, notes and formatting stay. A student with no tab gets a new one.
@@ -181,6 +182,25 @@ The box under the form says what will be added, or what is missing. **Add absenc
 
 An absence a student already has (same start and end) is not added twice.
 
+## Add Students
+
+The FAIS module runs for months, and new students join the pipeline. **Add Students** (on the Pre-Run menu, and on the puck board's toolbar and File menu) adds them without leaving FAIS: the same pop-ups as **Add Students** in `RUNME.ps1`.
+
+1. **Paste the names**, one per line, as `Last, First` (a column copied from Excel works). A rank in brackets is left off: `Gunn, Christopher [2d Lt]` is `Gunn, Christopher`.
+2. FAIS says which lines it left out and why: a line that is not `Last, First`, a name listed twice, or a student it already has. **No** goes back to the names to fix them.
+3. A name that looks like a student FAIS already has, spelled another way (`Quill, Casey B.` and `Quill, Casey`), is asked about: **Yes** adds them as a new student, **No** leaves them out.
+4. **Is anyone CAP or International?** **Yes** shows a list with a CAP and an International box for each student; **No** makes everyone FALSE in both.
+
+Then, straight away and both files or neither (a file open in Excel is saved and closed for the write, then opened again):
+- **MasterData's Students sheet** gets a row for each, under the last student: the next SPKey, SPName, IsCAP, IsInternational, Priority 1, UnsatSim / UnsatFlight / OnHold FALSE and SimDebt 0. DiscontinuityScore is left blank (FAIS counts it). A name already on the sheet is left as it is.
+- **OutputSchedule** gets a blank syllabus tab for each (from MasterData's Syllabus sheet, nothing complete). A tab already there for that name is kept as it is, so a student coming back keeps their progress. With no OutputSchedule yet, **Export** makes the tabs.
+- **String Tracker:** their names go in the StudentName column (OutputSchedule's String Tracker when it has one, else MasterData's).
+- They are in the student list on the board now, ready to hardcode or fill.
+
+If a file can't be saved, no one is added; close it and try again.
+
+**FAIS reads the first 200 students** on the Students sheet. When there are more, a window at start names the students left out, and **Add Students** warns when it takes the sheet past 200. Take students who have finished off the Students sheet so new ones are not left out.
+
 ## Changing a day you already exported
 
 1. Open FAIS, click **Load a day...**, choose **Last exported schedule (OutputSchedule)** and the day (it is added to the board if it isn't there). Everyone goes back on the board where they were exported, hardcoded.
@@ -198,8 +218,9 @@ An absence a student already has (same start and end) is not added twice.
 | **Paste lines...** | Put lines copied from Excel (the ETD, Sortie Type and Instructor columns) straight on the board. **Ctrl+V** on the board does the same. See *Paste lines*. |
 | **Update Syllabi** | Pick the day's flying schedule or the Big Board; FAIS works out which it is and marks each student's events complete or not complete from it. See *Update Syllabi*. |
 | **Add Student Absence** | Block students off for a stretch of time: drag, click or paste them in, pick the day on the calendar, type the times (`0730`, `1530` or `0330 PM`). See *Add Student Absence*. |
+| **Add Students** | Students new to the pipeline: paste their names (`Last, First`), say who is CAP or International. They go on MasterData's Students sheet with a blank tab in OutputSchedule, and in the student list now. See *Add Students*. |
 | **Blue banner** | MasterData's Schedule sheet has lines the board doesn't: load them or keep the board's lines. |
-| **Menu bar** (very top) | Every action in one place, with its key: File (load a day, paste lines, templates, Update Syllabi, Add student absence), Edit (undo, type lines, bulk lines, re-check), **Line** (what can be done to the selected line), Day, Fill, View, Help. |
+| **Menu bar** (very top) | Every action in one place, with its key: File (load a day, paste lines, templates, Update Syllabi, Add student absence, Add students), Edit (undo, type lines, bulk lines, re-check), **Line** (what can be done to the selected line), Day, Fill, View, Help. |
 | **Fill <day> / Fill all N days** (bottom) | Fill the open lines on the day on screen, or on every day on the board. The picks go on the board to move or change; the buttons stay for the next day. |
 | **Clear fill / Re-fill** (bottom) | Shown when the day on screen has the scheduler's picks: take them off, or take them off and fill again. |
 | **Export** (bottom) | Write the board as it stands (open lines as NEED SP) for the day on screen and every day filled since the board opened. It names the lines that go out flagged OVERRIDE before it writes anything. |
@@ -277,7 +298,7 @@ A line whose student flies a formation ride (FF or AA) leads a **formation**. Th
 | Path | What |
 |---|---|
 | `FAIS.ps1` | Entry point and settings (`$BoardSettings`, `$OutputSettings`; the Teams copy is on and goes to the RUNME Teams folder, next to ATIS.xlsx) |
-| `RUNME.ps1` | First-run setup: shortcuts, the ImportExcel copy, Add Students, and the Teams folder picker (saved to `TeamsLocation.txt`, which FAIS reads for where ATIS.xlsx and the Teams copy go) |
+| `RUNME.ps1` | First-run setup: shortcuts, the ImportExcel copy, Add Students (also in FAIS: the Pre-Run menu and the board), and the Teams folder picker (saved to `TeamsLocation.txt`, which FAIS reads for where ATIS.xlsx and the Teams copy go) |
 | `Modules\` | Code: engine (`SchedulingEngine`, `Syllabus`), board (`PuckBoard.xaml/.psm1`, `LoadDayDialog.xaml`, `BulkLinesDialog.xaml`, `PasteLinesDialog.xaml`, `AbsenceDialog.xaml`, `ExportResultDialog.xaml`, `BoardLogo.png` (the title-bar logo), `BoardModel`, `Assessment`), Excel in/out (`DataDownload`, `DataUpload`, `ExcelFiles`), Update Syllabi (`SyllabusImport`), pre-run pop-ups (`PreRunMenu`), helpers (`DataManipulation`) |
 | `Boards\` | Autosaved board, one file per day (created on first run) |
 | `Templates\` | Saved wave templates |

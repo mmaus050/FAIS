@@ -528,7 +528,7 @@ Describe 'IngestData' -Skip:(-not $script:HasExcel) {
                                                 (New-TStudentRow -Name 'Lee, Ann' -Key 2 -UnsatFlight $true)
                                                 (New-TStudentRow -Name 'Leech, Tom' -Key 3)
                                 )
-                                $rows += @(for ($i = 4; $i -le 105; $i++) { New-TStudentRow -Name ('Student{0:000}, Sam' -f $i) -Key $i })
+                                $rows += @(for ($i = 4; $i -le 205; $i++) { New-TStudentRow -Name ('Student{0:000}, Sam' -f $i) -Key $i })
                                 $abs = @(
                                                 [PSCustomObject]@{ Student = 'adams, al'; StartTime = '2026-03-03 08:00'; EndTime = '2026-03-03 10:00'; Reason = 'Dentist'; IsActive = $true }
                                                 [PSCustomObject]@{ Student = 'Lee'; StartTime = '2026-03-03 12:00'; EndTime = '2026-03-03 14:00'; Reason = 'Typo'; IsActive = $true }
@@ -543,9 +543,18 @@ Describe 'IngestData' -Skip:(-not $script:HasExcel) {
                                 function Get-IStudent { param ([string]$Name) return ($script:Ing.Students | Where-Object { $_.Name -eq $Name } | Select-Object -First 1) }
                 }
 
-                It 'loads the first 100 students' {
-                                @($script:Ing.Students).Count | Should -Be 100
-                                $script:Ing.Students[99].Name | Should -Be 'Student100, Sam'
+                It 'loads the first 200 students, and says on screen which were left out' {
+                                Get-FaisMaxStudents | Should -Be 200
+                                @($script:Ing.Students).Count | Should -Be 200
+                                $script:Ing.Students[199].Name | Should -Be 'Student200, Sam'
+                                $script:Ing.RosterWarning | Should -BeLike "*has 205 students*first 200*Student201, Sam*Student205, Sam*"
+                }
+
+                It 'has no roster warning when every student is read' {
+                                $md = Join-Path $TestDrive 'Ingest-Few.xlsx'
+                                New-TMasterData -Path $md -Students @((New-TStudentRow -Name 'Adams, Al' -Key 1))
+                                (IngestData -excelInputPath $md -excelOutputPath $script:IOut 3>$null 6>$null).RosterWarning | Should -BeNullOrEmpty
+                                (IngestData -excelInputPath $script:IMD -excelOutputPath $script:IOut -MaxStudents 300 3>$null 6>$null).RosterWarning | Should -BeNullOrEmpty
                 }
 
                 It 'reads a student''s tab when there is one, else the blank Syllabus' {
@@ -711,5 +720,194 @@ Describe 'Add Student Absence: lines on the StudentAbsences sheet' -Skip:(-not $
                                 $rows.Count | Should -Be 2
                                 $rows[1].Reason | Should -Be 'Medical'
                                 $a.Absences[0].InMasterData | Should -BeTrue
+                }
+}
+
+Describe 'Add Students: the Students sheet, the tabs and the String Tracker' -Skip:(-not $script:HasExcel) {
+                BeforeAll {
+                                function New-TEntry {
+                                                param ([string]$Name, [bool]$Cap = $false, [bool]$Intl = $false)
+                                                return [PSCustomObject]@{ Name = $Name; IsCap = $Cap; IsInternational = $Intl }
+                                }
+                                # OutputSchedule with Adams's tab and a String Tracker: StudentName heading in B2, a gap in B4
+                                function New-TOutput {
+                                                param ([string]$Path, [array]$Students = @())
+                                                if (Test-Path $Path) { Remove-Item $Path -Force }
+                                                $tabs = @(New-TestStudent -Name 'Adams, Al' -Done 'FI3101|2026-02-20 08:00') + @($Students)
+                                                Export-StudentSyllabusTabs -Students $tabs -FilePath $Path 3>$null 6>$null
+                                                $pkg = Open-ExcelPackage -Path $Path
+                                                $ws = $pkg.Workbook.Worksheets.Add('String Tracker')
+                                                $ws.Cells[1, 1].Value = 'Strings'
+                                                $ws.Cells[2, 2].Value = 'Student Name'
+                                                $ws.Cells[3, 2].Value = 'Adams, Al'
+                                                $ws.Cells[5, 2].Value = 'Brown, Bea'
+                                                Close-ExcelPackage -ExcelPackage $pkg
+                                }
+                                $script:AddRows = @((New-TStudentRow -Name 'Adams, Al' -Key 1), (New-TStudentRow -Name 'Brown, Bea' -Key 7))
+                                $script:AddMD = Join-Path $TestDrive 'Add-MD.xlsx'
+                                $script:AddOut = Join-Path $TestDrive 'Add-Out.xlsx'
+                                New-TMasterData -Path $script:AddMD -Students $script:AddRows
+                                New-TOutput -Path $script:AddOut
+                                $script:Blank = @(Get-BlankSyllabusRows -MasterDataPath $script:AddMD)
+                                $script:Added = Add-MasterDataStudents -MasterDataPath $script:AddMD -OutputPath $script:AddOut -SyllabusRows $script:Blank 6>$null `
+                                                -Entries @((New-TEntry 'Cruz, Cy' $true), (New-TEntry 'Diaz, Di' $false $true), (New-TEntry 'brown, bea'))
+                }
+
+                It 'Get-BlankSyllabusRows makes a new student''s tab from the Syllabus sheet: every event, none complete' {
+                                $script:Blank.Count | Should -Be 10
+                                $script:Blank[0].Mission | Should -Be 'FI3101'
+                                @($script:Blank[0].PSObject.Properties.Name) | Should -Be @('SyllabusID', 'Mission', 'Prereqs', 'Instructor', 'ETD', 'Type', 'IsCheck', 'IsComplete', 'OptingEvents', 'Level')
+                                @($script:Blank | Where-Object { $_.IsComplete -or $_.Instructor -or $_.ETD }).Count | Should -Be 0
+                                $script:Blank[9].IsCheck | Should -BeTrue
+                }
+
+                It 'puts the new students under the last one with the next SPKey, CAP / International as picked, Priority 1' {
+                                @($script:Added.Added | ForEach-Object { $_.Name }) | Should -Be @('Cruz, Cy', 'Diaz, Di')
+                                @($script:Added.Added | ForEach-Object { $_.ID }) | Should -Be @('08', '09')
+                                @($script:Added.Skipped) | Should -Be @('brown, bea') -Because 'a name already there (capital letters aside) is left as it is'
+                                $script:Added.SheetCount | Should -Be 4
+                                $rows = @(Import-Excel -Path $script:AddMD -WorksheetName 'Students')
+                                $rows.Count | Should -Be 4
+                                @($rows | ForEach-Object { $_.SPName }) | Should -Be @('Adams, Al', 'Brown, Bea', 'Cruz, Cy', 'Diaz, Di')
+                                [string]$rows[2].SPKey | Should -Be '08'
+                                ConvertTo-FaisBool $rows[2].IsCap | Should -BeTrue
+                                ConvertTo-FaisBool $rows[2].IsInternational | Should -BeFalse
+                                ConvertTo-FaisBool $rows[3].IsCap | Should -BeFalse
+                                ConvertTo-FaisBool $rows[3].IsInternational | Should -BeTrue
+                                $rows[3].Priority | Should -Be 1
+                                ConvertTo-FaisBool $rows[3].UnsatSim | Should -BeFalse
+                                ConvertTo-FaisBool $rows[3].OnHold | Should -BeFalse
+                                $rows[3].SimDebt | Should -Be 0
+                                $rows[3].Col14 | Should -BeNullOrEmpty
+                                $rows[0].Col14 | Should -Be 'keep' -Because 'the students already there are left as they were'
+                }
+
+                It 'gives each a blank syllabus tab in OutputSchedule and leaves the other tabs as they were' {
+                                $script:Added.TabsCreated | Should -Be 2
+                                $tab = @(Import-Excel -Path $script:AddOut -WorksheetName 'Diaz, Di')
+                                $tab.Count | Should -Be 10
+                                @($tab | Where-Object { ConvertTo-FaisBool $_.IsComplete }).Count | Should -Be 0
+                                @(Import-Excel -Path $script:AddOut -WorksheetName 'Adams, Al' | Where-Object { ConvertTo-FaisBool $_.IsComplete }).Count | Should -Be 1
+                }
+
+                It 'puts their names on OutputSchedule''s String Tracker: the gap above the last name first, then under it' {
+                                $script:Added.TrackerSheet | Should -Be "OutputSchedule's String Tracker"
+                                Get-TCell -Path $script:AddOut -Sheet 'String Tracker' -Row 4 -Col 2 | Should -Be 'Cruz, Cy'
+                                Get-TCell -Path $script:AddOut -Sheet 'String Tracker' -Row 6 -Col 2 | Should -Be 'Diaz, Di'
+                                Get-TCell -Path $script:AddOut -Sheet 'String Tracker' -Row 7 -Col 2 | Should -BeNullOrEmpty
+                }
+
+                It 'Read-NewStudents makes them the same as IngestData reads them at the next start' {
+                                $ing = IngestData -excelInputPath $script:AddMD -excelOutputPath $script:AddOut 3>$null 6>$null
+                                $made = @(Read-NewStudents -Added @($script:Added.Added) -OutputPath $script:AddOut -SyllabusRows $script:Blank -Instructors @($ing.Instructors) -SoftWeights $ing.SoftWeights)
+                                $made.Count | Should -Be 2
+                                foreach ($m in $made) {
+                                                $read = $ing.Students | Where-Object { $_.Name -eq $m.Name } | Select-Object -First 1
+                                                $read | Should -Not -BeNullOrEmpty
+                                                [string]$m.ID | Should -Be ([string]$read.ID)
+                                                $m.IsCap | Should -Be $read.IsCap
+                                                $m.IsInternational | Should -Be $read.IsInternational
+                                                $m.Priority | Should -Be $read.Priority
+                                                $m.OnHold | Should -Be $read.OnHold
+                                                $m.SimDebt | Should -Be $read.SimDebt
+                                                $m.DiscontinuityScore | Should -Be $read.DiscontinuityScore
+                                                @($m.Syllabus | ForEach-Object { $_.Mission }) | Should -Be @($read.Syllabus | ForEach-Object { $_.Mission })
+                                                @($m.Syllabus | Where-Object { $_.IsComplete }).Count | Should -Be 0
+                                }
+                }
+
+                It 'keeps a tab already there, with its progress (a student coming back), and skips a name that can''t be a sheet name' {
+                                $md = Join-Path $TestDrive 'Add-Back-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-Back-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                New-TOutput -Path $out -Students @(New-TestStudent -Name 'Evans, Ed' -Done 'FI3101|2026-02-20 08:00', 'FE3102|2026-02-21 08:00')
+                                $r = Add-MasterDataStudents -MasterDataPath $md -OutputPath $out -Entries @((New-TEntry 'Evans, Ed'), (New-TEntry 'Smith/Jones, Al')) -SyllabusRows $script:Blank 6>$null
+                                @($r.Added).Count | Should -Be 2
+                                $r.TabsCreated | Should -Be 0
+                                @($r.TabsKept) | Should -Be @('Evans, Ed')
+                                @($r.TabsSkipped) | Should -Be @('Smith/Jones, Al')
+                                $evans = @(Read-NewStudents -Added @($r.Added | Where-Object { $_.Name -eq 'Evans, Ed' }) -OutputPath $out -SyllabusRows $script:Blank -SoftWeights $script:W)[0]
+                                @($evans.Syllabus | Where-Object { $_.IsComplete } | ForEach-Object { $_.Mission }) | Should -Be @('FI3101', 'FE3102')
+                }
+
+                It 'with no OutputSchedule yet, writes MasterData''s String Tracker and leaves the tabs to Export' {
+                                $md = Join-Path $TestDrive 'Add-NoOut-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-NoOut-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                $pkg = Open-ExcelPackage -Path $md
+                                $ws = $pkg.Workbook.Worksheets.Add('StringTracker')
+                                $ws.Cells[1, 1].Value = 'StudentName'
+                                $ws.Cells[2, 1].Value = 'Adams, Al'
+                                Close-ExcelPackage -ExcelPackage $pkg
+                                $r = Add-MasterDataStudents -MasterDataPath $md -OutputPath $out -Entries @(New-TEntry 'Cruz, Cy') -SyllabusRows $script:Blank 6>$null
+                                $r.TabsCreated | Should -Be 0
+                                $r.TrackerSheet | Should -Be "MasterData's StringTracker"
+                                Get-TCell -Path $md -Sheet 'StringTracker' -Row 3 -Col 1 | Should -Be 'Cruz, Cy'
+                                Test-Path -LiteralPath $out | Should -BeFalse
+                }
+
+                It 'leaves MasterData exactly as it was when no one is new' {
+                                $md = Join-Path $TestDrive 'Add-None.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                $before = [System.IO.File]::ReadAllBytes($md)
+                                $r = Add-MasterDataStudents -MasterDataPath $md -Entries @((New-TEntry 'ADAMS, AL'), (New-TEntry ' ')) -SyllabusRows $script:Blank 6>$null
+                                @($r.Added).Count | Should -Be 0
+                                @($r.Skipped) | Should -Be @('ADAMS, AL')
+                                [System.IO.File]::ReadAllBytes($md) | Should -Be $before
+                }
+
+                It 'throws, and saves nothing, when the Students sheet has no IsInternational heading' {
+                                $path = Join-Path $TestDrive 'Add-NoIntl.xlsx'
+                                @([PSCustomObject][ordered]@{ SPKey = 1; SPName = 'Adams, Al'; IsCap = $false }) | Export-Excel -Path $path -WorksheetName 'Students' 3>$null
+                                $before = [System.IO.File]::ReadAllBytes($path)
+                                { Add-MasterDataStudents -MasterDataPath $path -Entries @(New-TEntry 'Cruz, Cy') -SyllabusRows $script:Blank 6>$null } | Should -Throw "*no 'IsInternational' heading*"
+                                [System.IO.File]::ReadAllBytes($path) | Should -Be $before
+                }
+
+                It 'Save-NewStudents adds no one when MasterData is missing or the new tab can''t be made' {
+                                $gone = Save-NewStudents -MasterDataPath (Join-Path $TestDrive 'nope.xlsx') -Entries @(New-TEntry 'Cruz, Cy') 6>$null
+                                $gone.Saved | Should -BeFalse
+                                $gone.Message | Should -Be 'MasterData.xlsx was not found'
+
+                                $path = Join-Path $TestDrive 'Add-NoSyllabus.xlsx'
+                                $script:AddRows | Export-Excel -Path $path -WorksheetName 'Students' 3>$null
+                                $before = [System.IO.File]::ReadAllBytes($path)
+                                $bad = Save-NewStudents -MasterDataPath $path -Entries @(New-TEntry 'Cruz, Cy') 3>$null 6>$null
+                                $bad.Saved | Should -BeFalse
+                                $bad.Message | Should -Not -BeNullOrEmpty
+                                [System.IO.File]::ReadAllBytes($path) | Should -Be $before
+                }
+
+                It 'Save-NewStudents saves MasterData and OutputSchedule together' {
+                                $md = Join-Path $TestDrive 'Add-Save-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-Save-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                New-TOutput -Path $out
+                                $saved = Save-NewStudents -MasterDataPath $md -OutputPath $out -Entries @(New-TEntry 'Cruz, Cy' $false $true) 6>$null
+                                $saved.Saved | Should -BeTrue
+                                @($saved.Result.Added).Count | Should -Be 1
+                                @($saved.SyllabusRows).Count | Should -Be 10
+                                @(Import-Excel -Path $md -WorksheetName 'Students' | ForEach-Object { $_.SPName }) | Should -Contain 'Cruz, Cy'
+                                @(Import-Excel -Path $out -WorksheetName 'Cruz, Cy').Count | Should -Be 10
+                }
+
+                It 'Add-FaisStudents makes them for the board and says so, warning when FAIS will not read them all' {
+                                $md = Join-Path $TestDrive 'Add-Many-MD.xlsx'
+                                New-TMasterData -Path $md -Students @(for ($i = 1; $i -le 200; $i++) { New-TStudentRow -Name ('Student{0:000}, Sam' -f $i) -Key $i })
+                                $done = Add-FaisStudents -Entries @(New-TEntry 'Cruz, Cy' $true) -MasterDataPath $md -OutputPath (Join-Path $TestDrive 'Add-Many-Out.xlsx') -SoftWeights $script:W 6>$null
+                                @($done.Students).Count | Should -Be 1
+                                $done.Students[0].Name | Should -Be 'Cruz, Cy'
+                                $done.Students[0].IsCap | Should -BeTrue
+                                [string]$done.Students[0].ID | Should -Be '201'
+                                @($done.Students[0].Syllabus).Count | Should -Be 10
+                                $done.Text | Should -BeLike '*Added 1 student(s)*Cruz, Cy*'
+                                $done.Text | Should -BeLike '*Export makes their tabs*'
+                                $done.Text | Should -BeLike '*now has 201 students*first 200*'
+                                $done.Warn | Should -BeTrue
+
+                                $none = Add-FaisStudents -Entries @(New-TEntry 'Cruz, Cy') -MasterDataPath (Join-Path $TestDrive 'nope.xlsx') -SoftWeights $script:W 6>$null
+                                @($none.Students).Count | Should -Be 0
+                                $none.Warn | Should -BeTrue
+                                $none.Text | Should -BeLike 'No one was added: MasterData.xlsx was not found*'
                 }
 }

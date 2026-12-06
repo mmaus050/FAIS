@@ -32,6 +32,8 @@
 #  - The menu bar has every action; the Line menu acts on the selected line.
 #  - "Add Student Absence" blocks students off for a stretch of time: the absence goes on the
 #    students straight away (every line is checked against it) and on MasterData's StudentAbsences sheet.
+#  - "Add Students" puts students new to the pipeline on MasterData's Students sheet, with a blank
+#    tab in OutputSchedule, and on the board straight away (the pop-ups are PreRunMenu.psm1's).
 #  - "Paste lines" (Ctrl+V on the board) takes lines copied from Excel - the ETD, Sortie Type and
 #    Instructor columns - and puts them on the board, without MasterData's Schedule sheet. Its
 #    window shows what was read first.
@@ -134,13 +136,13 @@ function Initialize-PuckBoardWindow {
                 $controls = @{}
                 foreach ($name in @('UndoButton', 'HelpButton', 'QuickEntryBox', 'AddLineButton', 'QuickEntryFeedback', 'TemplateCombo',
                                 'LoadTemplateButton', 'SaveTemplateButton', 'CopyPrevDayButton', 'LoadDayButton', 'PasteLinesButton', 'AddDayPicker', 'AddDayButton',
-                                'RemoveDayButton', 'BulkLinesButton', 'UpdateSyllabiButton', 'AddAbsenceButton', 'CancelButton', 'BackToEditButton', 'RefillButton', 'ExportButton',
+                                'RemoveDayButton', 'BulkLinesButton', 'UpdateSyllabiButton', 'AddAbsenceButton', 'AddStudentsButton', 'CancelButton', 'BackToEditButton', 'RefillButton', 'ExportButton',
                                 'FillDayButton', 'FillAllButton', 'ColorKeyButton', 'StatusText',
                                 'CountsText', 'IPSearchBox', 'IPPool', 'StudentSearchBox', 'StudentPool', 'ModeBanner', 'ModeBannerText', 'DayTabs',
                                 'SheetBanner', 'SheetBannerText', 'SheetBannerLoadButton', 'SheetBannerIgnoreButton', 'LogoImage',
                                 'HoldBanner', 'HoldBannerText', 'HoldLetGoButton', 'CenterGrid', 'DetailsSplitter', 'DetailsPanel', 'DetailsHideButton',
                                 'DetailsTitle', 'DetailsChecks', 'DetailsPlaceButton', 'DetailsOptionsButton', 'DetailsHideHardCheck', 'DetailsListTitle', 'DetailsListInfo', 'DetailsList',
-                                'MainMenu', 'MenuLoadDay', 'MenuPasteLines', 'MenuApplyTemplate', 'MenuSaveTemplate', 'MenuCopyPrevDay', 'MenuUpdateSyllabi', 'MenuAddAbsence', 'MenuClose',
+                                'MainMenu', 'MenuLoadDay', 'MenuPasteLines', 'MenuApplyTemplate', 'MenuSaveTemplate', 'MenuCopyPrevDay', 'MenuUpdateSyllabi', 'MenuAddAbsence', 'MenuAddStudents', 'MenuClose',
                                 'MenuUndo', 'MenuTypeLines', 'MenuBulkLines', 'MenuRecheck', 'MenuLetGo', 'MenuLine', 'MenuPrevDay', 'MenuNextDay',
                                 'MenuAddNextDay', 'MenuAddPickedDay', 'MenuRemoveDay', 'MenuFillDay', 'MenuFillAll', 'MenuRefill', 'MenuBackToEdit',
                                 'MenuExport', 'MenuShowDetails', 'MenuColorKey', 'MenuHelp', 'MenuHelpColorKey',
@@ -478,6 +480,7 @@ function Register-PBHandlers {
                 $C.BulkLinesButton.Add_Click({ Invoke-PBSafe { Invoke-PBBulkLines } })
                 $C.UpdateSyllabiButton.Add_Click({ Invoke-PBSafe { Invoke-PBUpdateSyllabi } })
                 $C.AddAbsenceButton.Add_Click({ Invoke-PBSafe { Invoke-PBAddAbsence } })
+                $C.AddStudentsButton.Add_Click({ Invoke-PBSafe { Invoke-PBAddStudents } })
                 $C.UndoButton.Add_Click({ Invoke-PBSafe { Request-PBCommand @{ Cmd = 'Undo' } } })
                 $C.HelpButton.Add_Click({ Invoke-PBSafe { Show-PBHelp } })
                 $C.ColorKeyButton.Add_Click({ Invoke-PBSafe { Show-PBColorKey } })
@@ -523,6 +526,7 @@ function Register-PBMenuHandlers {
                 $C.MenuCopyPrevDay.Add_Click({ Invoke-PBSafe { Request-PBCommand @{ Cmd = 'CopyPrevDay' } } })
                 $C.MenuUpdateSyllabi.Add_Click({ Invoke-PBSafe { Invoke-PBUpdateSyllabi } })
                 $C.MenuAddAbsence.Add_Click({ Invoke-PBSafe { Invoke-PBAddAbsence } })
+                $C.MenuAddStudents.Add_Click({ Invoke-PBSafe { Invoke-PBAddStudents } })
                 $C.MenuClose.Add_Click({ Invoke-PBSafe { Invoke-PBCancel } })
                 $C.MenuUndo.Add_Click({ Invoke-PBSafe { Request-PBCommand @{ Cmd = 'Undo' } } })
                 $C.MenuTypeLines.Add_Click({ Invoke-PBSafe { Request-PBCommand @{ Cmd = 'FocusQuickEntry' } } })
@@ -3880,6 +3884,56 @@ function Invoke-PBAbsenceRemoveClick {
 
 
 # =================================================================================
+#  ADD STUDENTS
+#  Students new to the pipeline: the same pop-ups as the pre-run menu's (and RUNME's),
+#  from PreRunMenu.psm1. They are saved to MasterData's Students sheet, with a blank tab in
+#  OutputSchedule, right away, and join the board's students now: the student list, the
+#  checks and the scheduler have them.
+# =================================================================================
+
+# The "Add Students" button
+function Invoke-PBAddStudents {
+                $data = $script:PB.Data
+                $entries = Show-AddStudentsDialogs -Students @($data.Students)
+                if ($null -eq $entries) { return }
+                $prompt = {
+                                param($file)
+                                $text = "$file is still open and FAIS could not close it (a cell may be in edit mode, or someone else has it open).`n`nClose it, then press OK to try again."
+                                return ((Show-PBMessage -Text $text -Title 'File is open' -Buttons 'OKCancel' -Icon 'Warning') -eq 'OK')
+                }
+                Show-BusyOverlay 'Adding the students to MasterData and OutputSchedule...'
+                try { $done = Add-FaisStudents -Entries @($entries) -MasterDataPath ([string]$data.MasterDataPath) -OutputPath ([string]$data.OutputPath) -Instructors @($data.Instructors) -SoftWeights $data.SoftWeights -LockedPrompt $prompt }
+                finally { Hide-BusyOverlay }
+                [void](Add-PBNewStudents -Students @($done.Students))
+                $first = ([string]$done.Text -split "`n")[0]
+                if ($done.Warn) {
+                                [void](Show-PBMessage -Text ([string]$done.Text) -Title 'Add Students' -Buttons 'OK' -Icon 'Warning')
+                                Set-PBStatus $first 'Warn'
+                }
+                else {
+                                [void](Show-PBMessage -Text ([string]$done.Text) -Title 'Add Students' -Buttons 'OK' -Icon 'Information')
+                                Set-PBStatus $first 'Good'
+                }
+}
+
+# Puts students Add Students has just saved with the board's students (Read-NewStudents makes
+# them): the student list shows them and every line is checked again. Returns how many went in.
+function Add-PBNewStudents {
+                param ([array]$Students = @())
+
+                $new = @($Students | Where-Object { $null -ne $_ })
+                if ($new.Count -eq 0) { return 0 }
+                $script:PB.Data.Students = @($script:PB.Data.Students) + $new
+                Clear-AssessmentCache
+                $script:PB.Assess = @{}
+                Update-PBAll
+                Start-PBAssessQueue
+                Update-PBDetails -Force
+                return $new.Count
+}
+
+
+# =================================================================================
 #  TOOLBAR ACTIONS
 # =================================================================================
 
@@ -4244,6 +4298,15 @@ ADD STUDENT ABSENCE
   day it ends: the same day, unless it runs past midnight or over several days.
   The board and the scheduler keep them off every line inside it straight away (a line they
   are already hardcoded on turns red), and the line is saved to MasterData right away.
+
+ADD STUDENTS
+  For students new to the pipeline: paste their names, one per line, as Last, First, then
+  say who is CAP or International. A name FAIS already has is left out, and one that looks
+  like a student already there is asked about first. They go on MasterData's Students sheet
+  (Priority 1, nothing hooked, no HOLD) and the String Tracker, each with a blank syllabus
+  tab in OutputSchedule, straight away, and are in the student list now.
+  FAIS reads the first 200 students on the Students sheet; take students who have finished
+  off it so new ones are not left out.
 "@
                 [void][System.Windows.MessageBox]::Show($text, 'FAIS Puck Board help', [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information)
 }
@@ -5114,6 +5177,18 @@ function Test-PuckBoardWindow {
                                                 $puck = @($script:PB.C.StudentPool.ItemsSource | Where-Object { $_.Name -eq $absName })[0]
                                                 & $check ($absAdded.Count -eq 1 -and [string]$puck.BadgeText -like '*ABS 1700-1830*') 'the absence shows on the student''s puck'
                                 }
+
+                                $step = 'add students'
+                                $newName = 'Zztest, Newstudent'
+                                $newOne = @(Copy-StudentList @($script:PB.Data.Students[0]))[0]
+                                $newOne.Name = $newName
+                                $poolBefore = @($script:PB.C.StudentPool.ItemsSource).Count
+                                $went = Add-PBNewStudents -Students @($newOne)
+                                & $check ($went -eq 1 -and @($script:PB.C.StudentPool.ItemsSource | Where-Object { $_.Name -eq $newName }).Count -eq 1) 'a student Add Students made is in the student list'
+                                & $check (@($script:PB.C.StudentPool.ItemsSource).Count -eq $poolBefore + 1) 'the student list has one more student'
+                                & $check ((Add-PBNewStudents -Students @()) -eq 0) 'no new students changes nothing'
+                                $script:PB.Data.Students = @($script:PB.Data.Students | Where-Object { [string]$_.Name -ne $newName })
+                                Update-PBAll
 
                                 $step = 'color key and export result windows'
                                 $key = New-PBColorKeyWindow

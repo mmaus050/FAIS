@@ -2399,3 +2399,45 @@ Describe 'Add Student Absence: times, pasted names and the absences' {
         @($check.Violations | Where-Object { $_.Rule -eq 'ABSENCE' } | ForEach-Object { $_.Message }) | Should -Be @('Absent 0800-0900 (Dentist), and this line needs them 0830-1230 (1.5 hr before the ETD to 2.5 hr after)')
     }
 }
+
+Describe 'ConvertFrom-NewStudentText (Add Students)' {
+    BeforeAll {
+        $script:Have = @((New-TestStudent -Name 'Quill, Casey'), (New-TestStudent -Name 'Adams, Amy'), (New-TestStudent -Name 'Lee'))
+    }
+
+    It 'reads one Last, First a line, in the order given: a rank in brackets and extra spaces go' {
+        $r = ConvertFrom-NewStudentText -Text "Byrnes,  Aidan`r`n`r`n  Gunn ,Christopher [2d Lt]`nVega Ortiz, Ana M." -Students $script:Have
+        @($r.Names) | Should -Be @('Byrnes, Aidan', 'Gunn, Christopher', 'Vega Ortiz, Ana M.')
+        @($r.Errors) | Should -BeNullOrEmpty
+        @($r.Existing) | Should -BeNullOrEmpty
+        @($r.Similar) | Should -BeNullOrEmpty -Because 'a last name FAIS has with another first name is someone else'
+    }
+
+    It 'leaves out a student FAIS has (capital letters aside), as FAIS has them' {
+        $r = ConvertFrom-NewStudentText -Text "ADAMS, amy`nAdams, Zed" -Students $script:Have
+        @($r.Names) | Should -Be @('Adams, Zed')
+        @($r.Existing) | Should -Be @('Adams, Amy')
+    }
+
+    It 'says which line is not Last, First, and adds a name listed twice once' {
+        $r = ConvertFrom-NewStudentText -Text "Aidan Byrnes`nByrnes, Aidan`n, Chris`nGunn,`nbyrnes,  aidan" -Students $script:Have
+        @($r.Names) | Should -Be @('Byrnes, Aidan')
+        @($r.Errors).Count | Should -Be 4
+        $r.Errors[0] | Should -BeLike "Line 1: 'Aidan Byrnes' is not Last, First (there is no comma)."
+        $r.Errors[1] | Should -BeLike 'Line 3:*blank*'
+        $r.Errors[2] | Should -BeLike 'Line 4:*blank*'
+        $r.Errors[3] | Should -BeLike "Line 5: 'byrnes, aidan' is listed more than once*"
+    }
+
+    It 'finds a new name that could be a student FAIS has, spelled another way' {
+        $r = ConvertFrom-NewStudentText -Text "Quill, Casey B.`nQuill, Dana`nLee, Ann" -Students $script:Have
+        @($r.Names) | Should -Be @('Quill, Casey B.', 'Quill, Dana', 'Lee, Ann') -Because 'they are still new names until someone says otherwise'
+        @($r.Similar | ForEach-Object { "$($_.Name)=$($_.Student)" }) | Should -Be @('Quill, Casey B.=Quill, Casey', 'Lee, Ann=Lee')
+    }
+
+    It 'has nothing for blank text or no students' {
+        $r = ConvertFrom-NewStudentText -Text "  `r`n " -Students $script:Have
+        @($r.Names).Count + @($r.Errors).Count + @($r.Existing).Count | Should -Be 0
+        @((ConvertFrom-NewStudentText -Text 'Byrnes, Aidan').Names) | Should -Be @('Byrnes, Aidan')
+    }
+}

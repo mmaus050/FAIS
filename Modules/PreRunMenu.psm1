@@ -1,7 +1,9 @@
 # PRERUNMENU.PSM1 DIRECTORY:
 #             The pop-ups that run before the puck board: log hooked (unsat) and
 #             incomplete events from the previous schedule, change students' HOLD status,
-#             and add a student absence (the window lives with the board: FAIS.ps1 passes it in)
+#             add a student absence (the window lives with the board: FAIS.ps1 passes it in)
+#             and add students (the same pop-ups as RUNME's Add Students; the board's button
+#             uses them too)
 # Initialize-FaisWinForms
 # Show-PreRunMenu
 # Show-EventSelectionMenu
@@ -10,6 +12,8 @@
 # Process-IncompleteEvents
 # Update-StudentHoldStatus
 # Save-PreRunChanges
+# Show-AddStudentsNameDialog / Show-CapInternationalQuestion / Show-CapInternationalPicker / Show-AddStudentsDialogs
+# Add-FaisStudents / Invoke-FaisAddStudents
 # Invoke-PreRunMenu
 
 
@@ -29,13 +33,13 @@ function Initialize-FaisWinForms {
 # |  __/| | |  __/_____|  _ <| |_| | | | | | |  | |  __/ | | | |_| |
 # |_|   |_|  \___|     |_| \_\\__,_|_| |_| |_|  |_|\___|_| |_|\__,_|
 # ========================================================================================
-# Returns "Hook", "Incomplete", "Hold", "Absence", "Run" or "Exit"
+# Returns "Hook", "Incomplete", "Hold", "Absence", "AddStudents", "Run" or "Exit"
 function Show-PreRunMenu {
                 Initialize-FaisWinForms
 
                 $Form = New-Object System.Windows.Forms.Form
                 $Form.Text = "Pre-Run Operations Menu"
-                $Form.Size = New-Object System.Drawing.Size(400, 400)
+                $Form.Size = New-Object System.Drawing.Size(400, 450)
                 $Form.StartPosition = "CenterScreen"
                 $Form.Font = New-Object System.Drawing.Font("Segoe UI", 11)
 
@@ -73,9 +77,16 @@ function Show-PreRunMenu {
                 $btnAbsence.Add_Click({ $Form.Tag = "Absence"; $Form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $Form.Close() })
                 $Form.Controls.Add($btnAbsence)
 
+                $btnAddStudents = New-Object System.Windows.Forms.Button
+                $btnAddStudents.Text = "Add Students"
+                $btnAddStudents.Location = New-Object System.Drawing.Point(20, 260)
+                $btnAddStudents.Size = New-Object System.Drawing.Size(340, 40)
+                $btnAddStudents.Add_Click({ $Form.Tag = "AddStudents"; $Form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $Form.Close() })
+                $Form.Controls.Add($btnAddStudents)
+
                 $btnRun = New-Object System.Windows.Forms.Button
                 $btnRun.Text = "Open Puck Board ->"
-                $btnRun.Location = New-Object System.Drawing.Point(20, 280)
+                $btnRun.Location = New-Object System.Drawing.Point(20, 330)
                 $btnRun.Size = New-Object System.Drawing.Size(340, 40)
                 $btnRun.BackColor = [System.Drawing.Color]::LightGreen
                 $btnRun.Add_Click({ $Form.Tag = "Run"; $Form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $Form.Close() })
@@ -432,9 +443,314 @@ function Save-PreRunChanges {
 
 
 # ========================================================================================
+#     _       _     _   ____  _             _            _
+#    / \   __| | __| | / ___|| |_ _   _  __| | ___ _ __ | |_ ___
+#   / _ \ / _` |/ _` | \___ \| __| | | |/ _` |/ _ \ '_ \| __/ __|
+#  / ___ \ (_| | (_| |  ___) | |_| |_| | (_| |  __/ | | | |_\__ \
+# /_/   \_\__,_|\__,_| |____/ \__|\__,_|\__,_|\___|_| |_|\__|___/
+# ========================================================================================
+# The same pop-ups as RUNME's Add Students: paste the names, then CAP / International.
+# The board's Add Students button uses them too (TopMost keeps them in front of it).
+
+# The names box. Returns the text typed or pasted, or $null on cancel. -Text starts it filled in
+# (the names come back to fix when a line is not Last, First).
+function Show-AddStudentsNameDialog {
+                param ([string]$Text = '')
+
+                Initialize-FaisWinForms
+
+                $Form = New-Object System.Windows.Forms.Form
+                $Form.Text = "Add Students"
+                $Form.Size = New-Object System.Drawing.Size(520, 520)
+                $Form.StartPosition = "CenterScreen"
+                $Form.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+                $Form.MinimizeBox = $false
+                $Form.TopMost = $true
+
+                $Label = New-Object System.Windows.Forms.Label
+                $Label.Text = "Paste student names, one per line, as Last, First"
+                $Label.Location = New-Object System.Drawing.Point(20, 16)
+                $Label.AutoSize = $true
+                $Form.Controls.Add($Label)
+
+                $Hint = New-Object System.Windows.Forms.Label
+                $Hint.Text = "Example:`nByrnes, Aidan`nGunn, Christopher"
+                $Hint.Location = New-Object System.Drawing.Point(20, 44)
+                $Hint.Size = New-Object System.Drawing.Size(460, 52)
+                $Hint.ForeColor = [System.Drawing.Color]::DimGray
+                $Form.Controls.Add($Hint)
+
+                $Box = New-Object System.Windows.Forms.TextBox
+                $Box.Multiline = $true
+                $Box.ScrollBars = 'Vertical'
+                $Box.AcceptsReturn = $true
+                $Box.Location = New-Object System.Drawing.Point(20, 100)
+                $Box.Size = New-Object System.Drawing.Size(460, 300)
+                $Box.Font = New-Object System.Drawing.Font("Consolas", 11)
+                $Box.Text = $Text
+                $Form.Controls.Add($Box)
+
+                $AddBtn = New-Object System.Windows.Forms.Button
+                $AddBtn.Text = "Next"
+                $AddBtn.Location = New-Object System.Drawing.Point(20, 420)
+                $AddBtn.Size = New-Object System.Drawing.Size(160, 40)
+                $AddBtn.BackColor = [System.Drawing.Color]::LightGreen
+                $AddBtn.Add_Click({ $Form.Tag = $Box.Text; $Form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $Form.Close() })
+                $Form.Controls.Add($AddBtn)
+
+                $CancelBtn = New-Object System.Windows.Forms.Button
+                $CancelBtn.Text = "Cancel"
+                $CancelBtn.Location = New-Object System.Drawing.Point(320, 420)
+                $CancelBtn.Size = New-Object System.Drawing.Size(160, 40)
+                $CancelBtn.Add_Click({ $Form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $Form.Close() })
+                $Form.Controls.Add($CancelBtn)
+
+                $result = $Form.ShowDialog()
+                if ($result -eq [System.Windows.Forms.DialogResult]::OK) { return [string]$Form.Tag }
+                return $null
+}
+
+# "Is anyone CAP or International?" Returns $true (Yes), $false (No) or $null (Cancel)
+function Show-CapInternationalQuestion {
+                Initialize-FaisWinForms
+                $answer = [System.Windows.Forms.MessageBox]::Show(
+                                "Is anyone CAP or International?`n`nYes: pick who. Their IsCAP / IsInternational columns are marked TRUE.`nNo: every new student is FALSE in both columns.",
+                                "CAP / International",
+                                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+                                [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) { return $true }
+                if ($answer -eq [System.Windows.Forms.DialogResult]::No) { return $false }
+                return $null
+}
+
+# A check box for CAP and one for International on each student.
+#   -Entries: {Name; IsCap; IsInternational}
+# Returns the entries as checked, or $null on cancel.
+function Show-CapInternationalPicker {
+                param ([array]$Entries = @())
+
+                Initialize-FaisWinForms
+
+                $Form = New-Object System.Windows.Forms.Form
+                $Form.Text = "CAP / International"
+                $Form.Size = New-Object System.Drawing.Size(560, 480)
+                $Form.StartPosition = "CenterScreen"
+                $Form.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+                $Form.MinimizeBox = $false
+                $Form.TopMost = $true
+
+                $Label = New-Object System.Windows.Forms.Label
+                $Label.Text = "Check CAP and/or International for each student it applies to:"
+                $Label.Location = New-Object System.Drawing.Point(20, 16)
+                $Label.AutoSize = $true
+                $Form.Controls.Add($Label)
+
+                $Grid = New-Object System.Windows.Forms.DataGridView
+                $Grid.Location = New-Object System.Drawing.Point(20, 50)
+                $Grid.Size = New-Object System.Drawing.Size(500, 320)
+                $Grid.AllowUserToAddRows = $false
+                $Grid.AllowUserToDeleteRows = $false
+                $Grid.RowHeadersVisible = $false
+                $Grid.SelectionMode = 'FullRowSelect'
+                $Grid.AutoSizeColumnsMode = 'Fill'
+                $Grid.BackgroundColor = [System.Drawing.Color]::White
+
+                $nameCol = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
+                $nameCol.HeaderText = 'Student'
+                $nameCol.ReadOnly = $true
+                $nameCol.FillWeight = 70
+                [void]$Grid.Columns.Add($nameCol)
+
+                $capCol = New-Object System.Windows.Forms.DataGridViewCheckBoxColumn
+                $capCol.HeaderText = 'CAP'
+                $capCol.FillWeight = 15
+                [void]$Grid.Columns.Add($capCol)
+
+                $intlCol = New-Object System.Windows.Forms.DataGridViewCheckBoxColumn
+                $intlCol.HeaderText = 'International'
+                $intlCol.FillWeight = 20
+                [void]$Grid.Columns.Add($intlCol)
+
+                foreach ($e in $Entries) {
+                                if ($null -eq $e) { continue }
+                                [void]$Grid.Rows.Add([string]$e.Name, [bool]$e.IsCap, [bool]$e.IsInternational)
+                }
+                $Form.Controls.Add($Grid)
+
+                $SaveBtn = New-Object System.Windows.Forms.Button
+                $SaveBtn.Text = "Add students"
+                $SaveBtn.Location = New-Object System.Drawing.Point(20, 385)
+                $SaveBtn.Size = New-Object System.Drawing.Size(160, 40)
+                $SaveBtn.BackColor = [System.Drawing.Color]::LightGreen
+                $SaveBtn.Add_Click({
+                                                $Grid.EndEdit()
+                                                $picked = New-Object System.Collections.Generic.List[object]
+                                                foreach ($row in $Grid.Rows) {
+                                                                if ($row.IsNewRow) { continue }
+                                                                $nameCell = $row.Cells[0]
+                                                                $capCell = $row.Cells[1]
+                                                                $intlCell = $row.Cells[2]
+                                                                $picked.Add([PSCustomObject]@{ Name = [string]$nameCell.Value; IsCap = [bool]$capCell.Value; IsInternational = [bool]$intlCell.Value })
+                                                }
+                                                $Form.Tag = $picked.ToArray()
+                                                $Form.DialogResult = [System.Windows.Forms.DialogResult]::OK
+                                                $Form.Close()
+                                })
+                $Form.Controls.Add($SaveBtn)
+
+                $CancelBtn = New-Object System.Windows.Forms.Button
+                $CancelBtn.Text = "Cancel"
+                $CancelBtn.Location = New-Object System.Drawing.Point(360, 385)
+                $CancelBtn.Size = New-Object System.Drawing.Size(160, 40)
+                $CancelBtn.Add_Click({ $Form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $Form.Close() })
+                $Form.Controls.Add($CancelBtn)
+
+                $result = $Form.ShowDialog()
+                if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+                return $Form.Tag
+}
+
+# The Add Students pop-ups, one after another: the names (checked against -Students, the students
+# FAIS has), what was left out and why, a name that looks like a student already there, then
+# CAP / International. Returns the entries to add ({Name; IsCap; IsInternational}), or $null
+# when cancelled.
+function Show-AddStudentsDialogs {
+                param ([array]$Students = @())
+
+                Initialize-FaisWinForms
+                $text = ''
+                while ($true) {
+                                $text = Show-AddStudentsNameDialog -Text $text
+                                if ($null -eq $text) { return $null }
+                                $parsed = ConvertFrom-NewStudentText -Text $text -Students $Students
+                                $notes = New-Object System.Collections.Generic.List[string]
+                                foreach ($err in $parsed.Errors) { $notes.Add([string]$err) }
+                                if (@($parsed.Existing).Count -gt 0) { $notes.Add("Already students, so left out: $(@($parsed.Existing) -join '; ')") }
+                                $newCount = @($parsed.Names).Count
+                                if ($newCount -eq 0) {
+                                                $msg = 'Paste at least one new name as Last, First.'
+                                                if ($notes.Count -gt 0) { $msg = ($notes.ToArray() -join "`n") + "`n`n" + $msg }
+                                                [void][System.Windows.Forms.MessageBox]::Show($msg, "No new names", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                                                continue
+                                }
+                                if ($notes.Count -gt 0) {
+                                                $keep = [System.Windows.Forms.MessageBox]::Show("$($notes.ToArray() -join "`n")`n`nContinue with $newCount new name(s)? (No goes back to the names.)", "Some lines were left out",
+                                                                [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                                                if ($keep -ne [System.Windows.Forms.DialogResult]::Yes) { continue }
+                                }
+                                break
+                }
+
+                # A name that could be a student FAIS has, spelled another way
+                $names = New-Object System.Collections.Generic.List[string]
+                foreach ($n in $parsed.Names) { $names.Add([string]$n) }
+                foreach ($sim in $parsed.Similar) {
+                                $answer = [System.Windows.Forms.MessageBox]::Show("$($sim.Name) looks like $($sim.Student), who is already a student.`n`nYes: add $($sim.Name) as a new student.`nNo: leave $($sim.Name) out.", "Already a student?",
+                                                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
+                                if ($answer -eq [System.Windows.Forms.DialogResult]::Cancel) { return $null }
+                                if ($answer -eq [System.Windows.Forms.DialogResult]::No) { [void]$names.Remove([string]$sim.Name) }
+                }
+                if ($names.Count -eq 0) {
+                                [void][System.Windows.Forms.MessageBox]::Show("No one was added.", "Add Students", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+                                return $null
+                }
+
+                $anyone = Show-CapInternationalQuestion
+                if ($null -eq $anyone) { return $null }
+                $entries = @(foreach ($n in $names) { [PSCustomObject]@{ Name = $n; IsCap = $false; IsInternational = $false } })
+                if ($anyone) {
+                                $checked = Show-CapInternationalPicker -Entries $entries
+                                if ($null -eq $checked) { return $null }
+                                $entries = @($checked)
+                }
+                return $entries
+}
+
+# Add Students, after the pop-ups: saves -Entries right away (Save-NewStudents: MasterData's
+# Students sheet, their tabs and the String Tracker), MasterData and OutputSchedule both or
+# neither, then makes them as FAIS holds them so they are on the board this run. Says so when
+# the Students sheet now has more than FAIS reads at start (Get-FaisMaxStudents).
+# Returns {Students (the new students); Text (what happened, for a message box); Warn}
+function Add-FaisStudents {
+                param (
+                                [array]$Entries = @(),
+                                [string]$MasterDataPath,
+                                [string]$OutputPath,
+                                [array]$Instructors = @(),
+                                $SoftWeights,
+                                [scriptblock]$LockedPrompt
+                )
+
+                $out = [PSCustomObject]@{ Students = @(); Text = ''; Warn = $false }
+                $saved = Save-NewStudents -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Entries $Entries -LockedPrompt $LockedPrompt
+                if (-not $saved.Saved) {
+                                $out.Text = "No one was added: $($saved.Message). MasterData and OutputSchedule are as they were; try Add Students again."
+                                $out.Warn = $true
+                                return $out
+                }
+                $r = $saved.Result
+                $added = @($r.Added)
+                $lines = New-Object System.Collections.Generic.List[string]
+                if ($added.Count -gt 0) {
+                                $lines.Add("Added $($added.Count) student(s) to MasterData's Students sheet: $(@($added | ForEach-Object { [string]$_.Name }) -join '; ').")
+                }
+                else { $lines.Add('No one was added.') }
+                if (@($r.Skipped).Count -gt 0) { $lines.Add("Already on the Students sheet, so left as they were: $(@($r.Skipped) -join '; ').") }
+
+                if ($added.Count -gt 0) {
+                                if ([string]::IsNullOrWhiteSpace($OutputPath) -or -not (Test-Path -LiteralPath $OutputPath)) {
+                                                $lines.Add('There is no OutputSchedule.xlsx yet, so Export makes their tabs.')
+                                }
+                                else {
+                                                $lines.Add("OutputSchedule: $($r.TabsCreated) blank syllabus tab(s) made.")
+                                                if (@($r.TabsKept).Count -gt 0) { $lines.Add("Tabs already there were kept, with their progress: $(@($r.TabsKept) -join '; ').") }
+                                                if (@($r.TabsSkipped).Count -gt 0) { $lines.Add("No tab (the name can't be an Excel sheet name): $(@($r.TabsSkipped) -join '; ').") }
+                                }
+                                if ($r.TrackerSheet) { $lines.Add("String Tracker: their names are on $($r.TrackerSheet).") }
+                                else { $lines.Add("String Tracker: Export adds their names.") }
+
+                                try { $out.Students = @(Read-NewStudents -Added $added -OutputPath $OutputPath -SyllabusRows @($saved.SyllabusRows) -Instructors $Instructors -SoftWeights $SoftWeights) }
+                                catch {
+                                                $lines.Add("They are saved, but could not be put on the board this run ($($_.Exception.Message)): run FAIS again to schedule them.")
+                                                $out.Warn = $true
+                                }
+                }
+
+                $max = Get-FaisMaxStudents
+                if ([int]$r.SheetCount -gt $max) {
+                                $lines.Add("")
+                                $lines.Add("MasterData's Students sheet now has $($r.SheetCount) students, and FAIS reads only the first $max when it starts, so the last $([int]$r.SheetCount - $max) will not be on the board next time. Take students who have finished off the Students sheet.")
+                                $out.Warn = $true
+                }
+                $out.Text = $lines.ToArray() -join "`n"
+                return $out
+}
+
+# The Add Students button (pre-run menu and board): the pop-ups, then Add-FaisStudents.
+# Returns Add-FaisStudents' {Students; Text; Warn}, or $null when cancelled.
+function Invoke-FaisAddStudents {
+                param (
+                                [array]$Students = @(),
+                                [string]$MasterDataPath,
+                                [string]$OutputPath,
+                                [array]$Instructors = @(),
+                                $SoftWeights,
+                                [scriptblock]$LockedPrompt
+                )
+
+                $entries = Show-AddStudentsDialogs -Students $Students
+                if ($null -eq $entries) { return $null }
+                return (Add-FaisStudents -Entries @($entries) -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Instructors $Instructors -SoftWeights $SoftWeights -LockedPrompt $LockedPrompt)
+}
+
+
+# ========================================================================================
 # The pre-run loop. Returns $true to continue to the puck board, $false to stop.
 # -AddAbsence: shows the Add Student Absence window (gets the locked-file prompt) and returns
 # what happened ('' when cancelled)
+# -AddStudents: the Add Students pop-ups (gets the locked-file prompt); returns Invoke-FaisAddStudents'
+# {Students; Text; Warn} ($null when cancelled) after keeping the new students for the board.
+# They join -Students here too, so HOLD status lists them
 # ========================================================================================
 function Invoke-PreRunMenu {
                 param (
@@ -445,6 +761,7 @@ function Invoke-PreRunMenu {
                                 [string]$OutputPath,
                                 [scriptblock]$LockedPrompt,
                                 [scriptblock]$AddAbsence,
+                                [scriptblock]$AddStudents,
                                 [array]$Instructors = @()
                 )
 
@@ -545,6 +862,30 @@ function Invoke-PreRunMenu {
                                                 if ($text) {
                                                                 [void][System.Windows.Forms.MessageBox]::Show($text, "Add Student Absence",
                                                                                 [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+                                                }
+                                }
+                                elseif ($UserChoice -eq "AddStudents") {
+                                                $text = 'Add Students is on the puck board: open it and use the button there.'
+                                                $warn = $false
+                                                if ($null -ne $AddStudents) {
+                                                                try {
+                                                                                $done = & $AddStudents $LockedPrompt
+                                                                                $text = ''
+                                                                                if ($null -ne $done) {
+                                                                                                $text = [string]$done.Text
+                                                                                                $warn = [bool]$done.Warn
+                                                                                                if (@($done.Students).Count -gt 0) { $Students = @($Students) + @($done.Students) }
+                                                                                }
+                                                                }
+                                                                catch {
+                                                                                $text = "Add Students could not finish: $($_.Exception.Message). It is also on the puck board."
+                                                                                $warn = $true
+                                                                                Write-Host $text -ForegroundColor Yellow
+                                                                }
+                                                }
+                                                if ($text) {
+                                                                $icon = if ($warn) { [System.Windows.Forms.MessageBoxIcon]::Warning } else { [System.Windows.Forms.MessageBoxIcon]::Information }
+                                                                [void][System.Windows.Forms.MessageBox]::Show($text, "Add Students", [System.Windows.Forms.MessageBoxButtons]::OK, $icon)
                                                 }
                                 }
                                 elseif ($UserChoice -eq "Run") {
