@@ -4,11 +4,12 @@
 # Run order:
 #   1. Open MasterData / OutputSchedule workbooks are saved in Excel so the latest edits are read
 #   2. Pre-run pop-ups: log hooked (unsat) / incomplete events from the last schedule, HOLD status,
-#      Add Student Absence (all saved right away)
+#      Add Student Absence, Add Students (all saved right away)
 #   3. Puck board: lines come from MasterData's Schedule sheet, a tab for each day it has lines for
 #      (re-read whenever MasterData is saved), or are pasted from Excel (Paste lines) or typed; hardcode IPs and
 #      students, see the + / - and rule flags.
 #      Add Student Absence blocks students off (saved to MasterData's StudentAbsences sheet right away)
+#      Add Students puts new students on MasterData's Students sheet and gives them a tab (saved right away)
 #   4. "Fill this day" or "Fill all days": the scheduler fills the open lines, you review it
 #   5. Export, all or nothing, for the filled days: OutputSchedule.xlsx (MasterSchedule, other exported
 #      days kept, + each student's syllabus tab), SimDebt, DiscontinuityScore + cleaned-up unsats to MasterData, and
@@ -163,6 +164,15 @@ if ($null -eq $SoftWeights) {
     return
 }
 Write-Host ("Loaded {0} students, {1} IPs, {2} formation callsigns from {3}." -f @($Students).Count, @($Instructors).Count, @($Formations).Count, $excelInputPath) -ForegroundColor Cyan
+# More students on the Students sheet than FAIS reads: said on screen (the console is hidden)
+if ($Ingested.RosterWarning) {
+    Write-Host $Ingested.RosterWarning -ForegroundColor Yellow
+    try {
+        Initialize-FaisWinForms
+        [void][System.Windows.Forms.MessageBox]::Show($Ingested.RosterWarning, 'Too many students', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    }
+    catch { }
+}
 
 
 # ==========================================
@@ -171,11 +181,21 @@ Write-Host ("Loaded {0} students, {1} IPs, {2} formation callsigns from {3}." -f
 # Brings in the previous schedule (with the complex objects attached) so lines can be
 # marked hooked (unsat) or incomplete before anything is scheduled
 $PrevSchedule = @(DownloadPrevSchedule -Students $Students -Instructors $Instructors -excelOutputPath $excelOutputPath)
+# Add Students (the same pop-ups as RUNME's and the board's button): saved to MasterData and
+# OutputSchedule right away; the new students are kept here and go on the board this run
+$NewStudents = New-Object System.Collections.Generic.List[object]
+$AddStudents = {
+    param($prompt)
+    $done = Invoke-FaisAddStudents -Students (@($Students) + $NewStudents.ToArray()) -MasterDataPath $excelInputPath -OutputPath $excelOutputPath -Instructors $Instructors -SoftWeights $SoftWeights -LockedPrompt $prompt
+    if ($null -ne $done) { foreach ($made in @($done.Students)) { $NewStudents.Add($made) } }
+    return $done
+}
 # Add Student Absence (the same window as the board's button), on the board's first day
-$AddAbsence = { param($prompt) Invoke-FaisAddAbsence -Students $Students -MasterDataPath $excelInputPath -LockedPrompt $prompt }
-if (-not (Invoke-PreRunMenu -Schedule $PrevSchedule -Students $Students -SoftWeights $SoftWeights -Instructors $Instructors -MasterDataPath $excelInputPath -OutputPath $excelOutputPath -AddAbsence $AddAbsence)) {
+$AddAbsence = { param($prompt) Invoke-FaisAddAbsence -Students (@($Students) + $NewStudents.ToArray()) -MasterDataPath $excelInputPath -LockedPrompt $prompt }
+if (-not (Invoke-PreRunMenu -Schedule $PrevSchedule -Students $Students -SoftWeights $SoftWeights -Instructors $Instructors -MasterDataPath $excelInputPath -OutputPath $excelOutputPath -AddAbsence $AddAbsence -AddStudents $AddStudents)) {
     return
 }
+if ($NewStudents.Count -gt 0) { $Students = @($Students) + $NewStudents.ToArray() }
 
 
 # ==========================================

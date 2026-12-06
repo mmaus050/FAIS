@@ -7,6 +7,7 @@
 # Update-MasterDataStudents / Get-UnsatFlagUpdates
 # Update-StringTracker (MasterData's String Tracker sheet)
 # Add-MasterDataAbsences / Get-PendingStudentAbsences / Save-StudentAbsences (Add Student Absence)
+# Get-BlankSyllabusRows / Get-FaisWorksheetLoose / Add-StringTrackerNames / Add-MasterDataStudents / Save-NewStudents (Add Students)
 # Export-AtisWorkbook (ATIS.xlsx, one tab per day)
 # Export-DailyScheduleSheets (Teams) / Get-DaySheetName
 # Invoke-WithFileBackup / Export-FaisOutput
@@ -704,6 +705,301 @@ function Save-StudentAbsences {
                                 $result.Saved = $true
                                 $result.Count = $pending.Count
                                 return $result
+                }
+                finally {
+                                if ($closed.Count -gt 0) { Open-FaisWorkbooks -Path $closed.ToArray() }
+                }
+}
+
+
+# ==========================================
+# ADD STUDENTS: new students go on MasterData's Students sheet and the String Tracker, and each
+# gets a blank syllabus tab in OutputSchedule: the same as RUNME.ps1's Add Students (RUNME keeps
+# its own copy of this so it runs without the modules).
+# ==========================================
+
+# The MasterData Syllabus sheet as a new student's tab: every event not complete, no IP or ETD,
+# in the columns a student's tab has (SyllabusID, Mission, Prereqs, Instructor, ETD, Type,
+# IsCheck, IsComplete, OptingEvents, Level). Throws when the sheet has no missions.
+function Get-BlankSyllabusRows {
+                param ([Parameter(Mandatory)] [string]$MasterDataPath)
+
+                $raw = @(Import-Excel -Path $MasterDataPath -WorksheetName 'Syllabus' -ErrorAction Stop)
+                $rows = New-Object System.Collections.Generic.List[object]
+                foreach ($mission in $raw) {
+                                if ($null -eq $mission -or [string]::IsNullOrWhiteSpace([string]$mission.Mission)) { continue }
+                                # A formula that comes back as its text counts as 0, as in RUNME
+                                $opt = $mission.OptingEvents
+                                if ($null -ne $opt -and [string]$opt -like '=*') { $opt = 0 }
+                                $id = $mission.SyllabusID
+                                $idNum = 0
+                                if ($null -ne $id -and [int]::TryParse(([string]$id).Trim(), [ref]$idNum)) { $id = $idNum }
+                                $rows.Add([PSCustomObject][ordered]@{
+                                                SyllabusID   = $id
+                                                Mission      = ([string]$mission.Mission).Trim()
+                                                Prereqs      = $mission.Prereqs
+                                                Instructor   = ''
+                                                ETD          = ''
+                                                Type         = if ($null -eq $mission.Type) { '' } else { ([string]$mission.Type).Trim() }
+                                                IsCheck      = [bool](ConvertTo-FaisBool $mission.IsCheck)
+                                                IsComplete   = $false
+                                                OptingEvents = $opt
+                                                Level        = $mission.Level
+                                })
+                }
+                if ($rows.Count -eq 0) { throw "The MasterData Syllabus sheet has no missions, so a new student's tab can't be made." }
+                return $rows.ToArray()
+}
+
+# A worksheet by its name, spaces and capital letters aside ('String Tracker' = 'StringTracker'), or $null
+function Get-FaisWorksheetLoose {
+                param ($Workbook, [string]$Name)
+
+                if ($null -eq $Workbook -or [string]::IsNullOrWhiteSpace($Name)) { return $null }
+                $want = ($Name -replace '\s+', '').ToLowerInvariant()
+                foreach ($ws in $Workbook.Worksheets) {
+                                if ((([string]$ws.Name) -replace '\s+', '').ToLowerInvariant() -eq $want) { return $ws }
+                }
+                return $null
+}
+
+# Puts -Names in a String Tracker sheet's StudentName column (its heading anywhere in the first
+# 15 rows, spaces and capital letters aside): in the blank cells above the last name first,
+# then under it. A name already there is not added again. Does not save.
+# Returns how many names were added, or -1 when the sheet has no StudentName heading.
+function Add-StringTrackerNames {
+                param ($Worksheet, [string[]]$Names = @())
+
+                $headRow = 0
+                $nameCol = 0
+                $endRow = 15
+                $endCol = 40
+                if ($null -ne $Worksheet.Dimension) {
+                                $endRow = [math]::Min(15, [int]$Worksheet.Dimension.End.Row)
+                                $endCol = [math]::Max(1, [int]$Worksheet.Dimension.End.Column)
+                }
+                for ($r = 1; $r -le $endRow -and $headRow -eq 0; $r++) {
+                                for ($c = 1; $c -le $endCol; $c++) {
+                                                $heading = ([string]$Worksheet.Cells[$r, $c].Value) -replace '\s+', ''
+                                                if ($heading -ieq 'StudentName') { $headRow = $r; $nameCol = $c; break }
+                                }
+                }
+                if ($headRow -eq 0) { return -1 }
+
+                $lastRow = $headRow
+                if ($null -ne $Worksheet.Dimension) { $lastRow = [math]::Max($headRow, [int]$Worksheet.Dimension.End.Row) }
+                $have = @{}
+                $lastNamed = $headRow
+                for ($r = $headRow + 1; $r -le $lastRow; $r++) {
+                                $cellText = ([string]$Worksheet.Cells[$r, $nameCol].Value).Trim()
+                                if ($cellText -eq '') { continue }
+                                $have[$cellText.ToLowerInvariant()] = $true
+                                $lastNamed = $r
+                }
+                $gaps = New-Object System.Collections.Generic.List[int]
+                for ($r = $headRow + 1; $r -lt $lastNamed; $r++) {
+                                $cellText = ([string]$Worksheet.Cells[$r, $nameCol].Value).Trim()
+                                if ($cellText -eq '') { $gaps.Add($r) }
+                }
+
+                $count = 0
+                $next = $lastNamed + 1
+                foreach ($n in $Names) {
+                                $name = ([string]$n).Trim()
+                                if ($name -eq '' -or $have.ContainsKey($name.ToLowerInvariant())) { continue }
+                                if ($gaps.Count -gt 0) { $r = $gaps[0]; $gaps.RemoveAt(0) }
+                                else { $r = $next; $next++ }
+                                $Worksheet.Cells[$r, $nameCol].Value = $name
+                                $Worksheet.Cells[$r, $nameCol].Style.Numberformat.Format = '@'
+                                $have[$name.ToLowerInvariant()] = $true
+                                $count++
+                }
+                return $count
+}
+
+# Puts new students on MasterData's Students sheet, under the last name there: the next SPKey,
+# SPName, IsCAP, IsInternational, Priority 1, UnsatSim / UnsatFlight / OnHold FALSE and SimDebt 0,
+# each in the column with that heading in row 1 when the sheet has it (SPName, IsCAP and
+# IsInternational must be there). DiscontinuityScore is left blank: FAIS counts it. A name already
+# on the sheet (capital letters aside) is left as it is.
+# The new names also go in the String Tracker's StudentName column: OutputSchedule's sheet when it
+# has one, else MasterData's (none: Export makes MasterData's), as RUNME does. Each new student
+# gets a tab in OutputSchedule with -SyllabusRows (Get-BlankSyllabusRows); a tab already there with
+# something on it is kept as it is, and with no OutputSchedule yet Export makes the tabs.
+#   -Entries: {Name; IsCap; IsInternational}
+# Returns {Added ({Name; ID; IsCap; IsInternational}); Skipped (names already on the sheet);
+#          SheetCount (students on the sheet now); TabsCreated; TabsKept (names whose tab was
+#          already there); TabsSkipped (names that can't be a sheet name); TrackerSheet ('' for none)}
+# Throws when a file can't be written.
+function Add-MasterDataStudents {
+                param (
+                                [Parameter(Mandatory)] [string]$MasterDataPath,
+                                [string]$OutputPath,
+                                [array]$Entries = @(),
+                                [array]$SyllabusRows = @()
+                )
+
+                if (-not (Test-Path -LiteralPath $MasterDataPath)) { throw "MasterData.xlsx not found at: $MasterDataPath" }
+                $added = New-Object System.Collections.Generic.List[object]
+                $skipped = New-Object System.Collections.Generic.List[string]
+                $tabsKept = New-Object System.Collections.Generic.List[string]
+                $tabsSkipped = New-Object System.Collections.Generic.List[string]
+                $tabsCreated = 0
+                $trackerSheet = ''
+                $hasOutput = (-not [string]::IsNullOrWhiteSpace($OutputPath)) -and (Test-Path -LiteralPath $OutputPath)
+
+                $package = $null
+                $outPackage = $null
+                try {
+                                $package = Open-ExcelPackage -Path $MasterDataPath
+                                $ws = $package.Workbook.Worksheets['Students']
+                                if ($null -eq $ws) { throw "Worksheet 'Students' not found in MasterData.xlsx" }
+
+                                # Columns by their headings in row 1 (a hashtable ignores capital letters: IsCap = IsCAP)
+                                $col = @{}
+                                $lastCol = if ($null -ne $ws.Dimension) { $ws.Dimension.End.Column } else { 0 }
+                                for ($c = 1; $c -le $lastCol; $c++) {
+                                                $heading = ([string]$ws.Cells[1, $c].Value).Trim()
+                                                if ($heading -ne '' -and -not $col.ContainsKey($heading)) { $col[$heading] = $c }
+                                }
+                                foreach ($need in @('SPName', 'IsCAP', 'IsInternational')) {
+                                                if (-not $col.ContainsKey($need)) { throw "The MasterData Students sheet has no '$need' heading in row 1." }
+                                }
+                                $nameCol = $col['SPName']
+
+                                # The names there now, the last row with one, and the highest SPKey
+                                $endRow = if ($null -ne $ws.Dimension) { $ws.Dimension.End.Row } else { 1 }
+                                $have = @{}
+                                $lastNamed = 1
+                                $maxKey = 0
+                                for ($r = 2; $r -le $endRow; $r++) {
+                                                $cellText = ([string]$ws.Cells[$r, $nameCol].Value).Trim()
+                                                if ($cellText -eq '') { continue }
+                                                $have[$cellText.ToLowerInvariant()] = $true
+                                                $lastNamed = $r
+                                                if ($col.ContainsKey('SPKey')) {
+                                                                $keyText = ([string]$ws.Cells[$r, $col['SPKey']].Value).Trim()
+                                                                $keyNum = 0
+                                                                if ([int]::TryParse($keyText, [ref]$keyNum) -and $keyNum -gt $maxKey) { $maxKey = $keyNum }
+                                                }
+                                }
+
+                                $row = $lastNamed + 1
+                                foreach ($e in $Entries) {
+                                                if ($null -eq $e) { continue }
+                                                $name = ([string]$e.Name).Trim()
+                                                if ($name -eq '') { continue }
+                                                if ($have.ContainsKey($name.ToLowerInvariant())) { if (-not $skipped.Contains($name)) { $skipped.Add($name) }; continue }
+                                                $maxKey++
+                                                $key = if ($maxKey -lt 100) { $maxKey.ToString('00') } else { [string]$maxKey }
+                                                $isCap = [bool](ConvertTo-FaisBool $e.IsCap)
+                                                $isIntl = [bool](ConvertTo-FaisBool $e.IsInternational)
+                                                if ($col.ContainsKey('SPKey')) {
+                                                                $ws.Cells[$row, $col['SPKey']].Value = $key
+                                                                $ws.Cells[$row, $col['SPKey']].Style.Numberformat.Format = '@'
+                                                }
+                                                $ws.Cells[$row, $nameCol].Value = $name
+                                                $ws.Cells[$row, $col['IsCAP']].Value = $isCap
+                                                $ws.Cells[$row, $col['IsInternational']].Value = $isIntl
+                                                if ($col.ContainsKey('Priority')) { $ws.Cells[$row, $col['Priority']].Value = 1 }
+                                                foreach ($flag in @('UnsatSim', 'UnsatFlight', 'OnHold')) {
+                                                                if ($col.ContainsKey($flag)) { $ws.Cells[$row, $col[$flag]].Value = $false }
+                                                }
+                                                if ($col.ContainsKey('SimDebt')) { $ws.Cells[$row, $col['SimDebt']].Value = 0 }
+                                                $have[$name.ToLowerInvariant()] = $true
+                                                $added.Add([PSCustomObject]@{ Name = $name; ID = $key; IsCap = $isCap; IsInternational = $isIntl })
+                                                $row++
+                                }
+
+                                $names = [string[]]@($added | ForEach-Object { $_.Name })
+                                if ($added.Count -gt 0) {
+                                                # A tab for each new student, and the String Tracker: OutputSchedule's when it has one
+                                                if ($hasOutput) {
+                                                                $outPackage = Open-ExcelPackage -Path $OutputPath
+                                                                foreach ($sheet in $names) {
+                                                                                if ($sheet.Length -gt 31 -or $sheet -match '[\[\]\*\?/\\:]') { $tabsSkipped.Add($sheet); continue }
+                                                                                $tab = $outPackage.Workbook.Worksheets[$sheet]
+                                                                                if ($null -ne $tab -and $null -ne $tab.Dimension) { $tabsKept.Add($sheet); continue }
+                                                                                if ($SyllabusRows.Count -eq 0) { continue }
+                                                                                $outPackage = $SyllabusRows | Export-Excel -ExcelPackage $outPackage -WorksheetName $sheet -AutoSize -PassThru -ErrorAction Stop
+                                                                                $tabsCreated++
+                                                                }
+                                                                $tracker = Get-FaisWorksheetLoose -Workbook $outPackage.Workbook -Name 'String Tracker'
+                                                                if ($null -ne $tracker -and (Add-StringTrackerNames -Worksheet $tracker -Names $names) -ge 0) { $trackerSheet = "OutputSchedule's $($tracker.Name)" }
+                                                }
+                                                if ($trackerSheet -eq '') {
+                                                                $tracker = Get-FaisWorksheetLoose -Workbook $package.Workbook -Name 'String Tracker'
+                                                                if ($null -ne $tracker -and (Add-StringTrackerNames -Worksheet $tracker -Names $names) -ge 0) { $trackerSheet = "MasterData's $($tracker.Name)" }
+                                                }
+                                }
+
+                                if ($null -ne $outPackage) {
+                                                Close-ExcelPackage -ExcelPackage $outPackage
+                                                $outPackage = $null
+                                }
+                                # Nobody new: MasterData is left exactly as it was
+                                if ($added.Count -gt 0) { Close-ExcelPackage -ExcelPackage $package }
+                                else { Close-ExcelPackage -ExcelPackage $package -NoSave }
+                                $package = $null
+                                Write-Host ("MasterData updated: {0} student(s) added to the Students sheet, {1} blank syllabus tab(s) made." -f $added.Count, $tabsCreated) -ForegroundColor Green
+                }
+                catch {
+                                if ($null -ne $outPackage) { Close-ExcelPackage -ExcelPackage $outPackage -NoSave }
+                                if ($null -ne $package) { Close-ExcelPackage -ExcelPackage $package -NoSave }
+                                throw
+                }
+
+                return [PSCustomObject]@{
+                                Added        = $added.ToArray()
+                                Skipped      = $skipped.ToArray()
+                                SheetCount   = $have.Count
+                                TabsCreated  = $tabsCreated
+                                TabsKept     = $tabsKept.ToArray()
+                                TabsSkipped  = $tabsSkipped.ToArray()
+                                TrackerSheet = $trackerSheet
+                }
+}
+
+# Add Students: saves the new students right away (Add-MasterDataStudents), MasterData and
+# OutputSchedule both or neither. A workbook open in Excel is saved and closed for the write,
+# then opened again. Unlike an absence nothing waits for Export (it can't add a student): when
+# the files can't be saved, no one is added.
+# Returns {Saved; Message (why not); Result (Add-MasterDataStudents'); SyllabusRows (the blank tab)}
+function Save-NewStudents {
+                param (
+                                [string]$MasterDataPath,
+                                [string]$OutputPath,
+                                [array]$Entries = @(),
+                                [scriptblock]$LockedPrompt
+                )
+
+                $out = [PSCustomObject]@{ Saved = $false; Message = ''; Result = $null; SyllabusRows = @() }
+                if ([string]::IsNullOrWhiteSpace($MasterDataPath) -or -not (Test-Path -LiteralPath $MasterDataPath)) {
+                                $out.Message = 'MasterData.xlsx was not found'
+                                return $out
+                }
+                $files = @($MasterDataPath)
+                if (-not [string]::IsNullOrWhiteSpace($OutputPath) -and (Test-Path -LiteralPath $OutputPath)) { $files += $OutputPath }
+                $closed = New-Object System.Collections.Generic.List[string]
+                try {
+                                foreach ($file in $files) {
+                                                if (-not (Request-FaisFileWritable -Path $file -Prompt $LockedPrompt -Closed $closed)) {
+                                                                $out.Message = "$([System.IO.Path]::GetFileName($file)) is still open"
+                                                                return $out
+                                                }
+                                }
+                                try {
+                                                $blank = @(Get-BlankSyllabusRows -MasterDataPath $MasterDataPath)
+                                                $written = Invoke-WithFileBackup -Files $files -Action { Add-MasterDataStudents -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Entries $Entries -SyllabusRows $blank }
+                                }
+                                catch {
+                                                $out.Message = $_.Exception.Message
+                                                return $out
+                                }
+                                $out.Saved = $true
+                                $out.Result = $written
+                                $out.SyllabusRows = $blank
+                                return $out
                 }
                 finally {
                                 if ($closed.Count -gt 0) { Open-FaisWorkbooks -Path $closed.ToArray() }

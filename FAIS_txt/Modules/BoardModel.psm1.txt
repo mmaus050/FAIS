@@ -10,6 +10,7 @@
 #         New-BulkBoardLines (Add Bulk Lines)
 # Pasting: ConvertFrom-PastedLines (lines copied from Excel) / Import-BoardLines
 # Absences: ConvertTo-ClockTime / Resolve-StudentNames / Resolve-PastedStudents / New-StudentAbsences / Add-StudentAbsences
+# Add Students: ConvertFrom-NewStudentText (the names pasted in, checked against the students FAIS has)
 # Engine: ConvertTo-ScheduleRows / ConvertFrom-ScheduleRows / Get-FillOverlay / Test-BoardReadyToFill
 #         Set-BoardFill / Clear-BoardFill (a fill's picks put on the board, and taken off again)
 #         Get-BoardCallsigns / Test-BoardLinePairedWing (the callsigns Export will write)
@@ -946,6 +947,55 @@ function Resolve-PastedStudents {
                                 foreach ($h in $hits) { if (-not $found.Contains($h)) { $found.Add($h) } }
                 }
                 return [PSCustomObject]@{ Students = $found.ToArray(); Unknown = $unknown.ToArray() }
+}
+
+# Add Students: the names pasted or typed in, one per line, as Last, First (the same rule as
+# RUNME's Add Students). A rank in brackets is left off and spaces are squeezed:
+# 'Quill,  Casey [2d Lt]' is 'Quill, Casey'. Checked against -Students (the students FAIS has).
+# Returns {Names; Existing; Similar; Errors}:
+#   Names    - the new names, each once, in the order given (the Similar ones too)
+#   Existing - names that are already a student's (capital letters aside), as FAIS has them: left out
+#   Similar  - {Name; Student}: a new name that could be a student FAIS has, spelled another
+#              way ('Quill, Casey B.' and 'Quill, Casey'), matched the way Update Syllabi does
+#   Errors   - 'Line 3: ...' for each line that is not Last, First, or repeats a name above it
+function ConvertFrom-NewStudentText {
+                param ([string]$Text, [array]$Students = @())
+
+                $have = @{}
+                foreach ($s in $Students) {
+                                $known = ([string]$s.Name).Trim()
+                                if ($known -ne '' -and -not $have.ContainsKey($known.ToLowerInvariant())) { $have[$known.ToLowerInvariant()] = $known }
+                }
+                $names = New-Object System.Collections.Generic.List[string]
+                $existing = New-Object System.Collections.Generic.List[string]
+                $errors = New-Object System.Collections.Generic.List[string]
+                $seen = @{}
+                $lineNo = 0
+                foreach ($raw in @(([string]$Text -replace "`r", '') -split "`n")) {
+                                $lineNo++
+                                $clean = (([string]$raw -replace '\[[^\]]*\]', ' ') -replace '[\s\xA0]+', ' ').Trim()
+                                if ($clean -eq '') { continue }
+                                $comma = $clean.IndexOf(',')
+                                if ($comma -lt 0) { $errors.Add("Line ${lineNo}: '$clean' is not Last, First (there is no comma)."); continue }
+                                $last = $clean.Substring(0, $comma).Trim()
+                                $first = $clean.Substring($comma + 1).Trim()
+                                if ($last -eq '' -or $first -eq '') { $errors.Add("Line ${lineNo}: '$clean' is not Last, First (the last or first name is blank)."); continue }
+                                $name = "$last, $first"
+                                $key = $name.ToLowerInvariant()
+                                if ($have.ContainsKey($key)) { if (-not $existing.Contains($have[$key])) { $existing.Add($have[$key]) }; continue }
+                                if ($seen.ContainsKey($key)) { $errors.Add("Line ${lineNo}: '$name' is listed more than once; it is added once."); continue }
+                                $seen[$key] = $true
+                                $names.Add($name)
+                }
+
+                $similar = New-Object System.Collections.Generic.List[object]
+                if ($names.Count -gt 0 -and $have.Count -gt 0) {
+                                $map = Resolve-StudentNames -Names $names.ToArray() -Students $Students
+                                foreach ($n in $names) {
+                                                if ($map.ContainsKey($n)) { $similar.Add([PSCustomObject]@{ Name = $n; Student = ([string]$map[$n].Name).Trim() }) }
+                                }
+                }
+                return [PSCustomObject]@{ Names = $names.ToArray(); Existing = $existing.ToArray(); Similar = $similar.ToArray(); Errors = $errors.ToArray() }
 }
 
 # The absences the Add Student Absence window asks for: one per student, from -Day at -From

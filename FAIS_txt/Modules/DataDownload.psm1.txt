@@ -1,6 +1,8 @@
 # DATADOWNLOAD.PSM1 DIRECTORY:
 # Contains all functions that download data to use in the program
 # IngestData            (MasterData.xlsx + each student's tab in OutputSchedule.xlsx)
+# ConvertTo-FaisStudent / Get-FaisMaxStudents (one student as FAIS holds them; how many are read)
+# Read-NewStudents      (the students Add Students just added, as IngestData will read them)
 # Open-FaisWorkbookForRead / Close-FaisWorkbookForRead (read a workbook even while Excel has it open)
 # Read-ScheduleSheet / Get-ScheduleSheetDays / Get-ScheduleDayFingerprint (MasterData Schedule sheet)
 # ConvertFrom-ScheduleCells / Find-ScheduleColumns (the lines in a grid of cells: the sheet's, or pasted ones)
@@ -18,14 +20,19 @@
 #            |___/
 # ========================================================================================
 # Reads MasterData.xlsx and OutputSchedule.xlsx and returns one object with:
-# Schedule, ScheduleSheet, Instructors, Students, Formations, SoftWeights, StudentAbsences
+# Schedule, ScheduleSheet, Instructors, Students, Formations, SoftWeights, StudentAbsences,
+# and RosterWarning (what to show on screen when the Students sheet has more students than
+# FAIS reads, else '')
 # The Schedule sheet is optional: the puck board loads it one day at a time.
+# -MaxStudents: how many students are read (Get-FaisMaxStudents when not given)
 function IngestData {
                 param (
                                 [string]$excelInputPath,
                                 [string]$excelOutputPath,
-                                [int]$MaxStudents = 100
+                                [int]$MaxStudents = 0
                 )
+
+                if ($MaxStudents -le 0) { $MaxStudents = Get-FaisMaxStudents }
 
                 # Default to OutputSchedule.xlsx in the FAIS folder when no path was passed in
                 if ([string]::IsNullOrWhiteSpace($excelOutputPath)) {
@@ -57,7 +64,12 @@ function IngestData {
                 # ------------------------------------------------------------------
                 $rawStudents = Import-Excel -Path $excelInputPath -WorksheetName "Students"
                 $named = @($rawStudents | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.SPName) })
+                $rosterWarning = ''
                 if ($named.Count -gt $MaxStudents) {
+                                $left = @($named | Select-Object -Skip $MaxStudents | ForEach-Object { ([string]$_.SPName).Trim() })
+                                $rosterWarning = "MasterData's Students sheet has $($named.Count) students, and FAIS reads only the first $MaxStudents. " +
+                                                "These $($left.Count) are not on the board this run: $($left -join '; ').`n`n" +
+                                                "Take students who have finished off the Students sheet, then run FAIS again."
                                 Write-Host "WARNING: Students sheet has $($named.Count) students; only the first $MaxStudents are used." -ForegroundColor Yellow
                 }
                 $validStudents = @($named | Select-Object -First $MaxStudents)
@@ -89,63 +101,7 @@ function IngestData {
                                                                 $studentSyllabus = $masterSyllabus
                                                 }
 
-                                                # Normalize each mission into the standard syllabus object
-                                                $cleanSyllabus = @(
-                                                                foreach ($mission in $studentSyllabus) {
-                                                                                if ([string]::IsNullOrWhiteSpace([string]$mission.Mission)) { continue }
-                                                                                $etd = Parse-ETD $mission.ETD
-                                                                                [PSCustomObject]@{
-                                                                                                SyllabusID = $mission.SyllabusID
-                                                                                                Mission    = ([string]$mission.Mission).Trim()
-                                                                                                Prereqs    = $mission.Prereqs
-                                                                                                Instructor = if ($null -eq $mission.Instructor) { '' } else { [string]$mission.Instructor }
-                                                                                                ETD        = if ($null -ne $etd) { $etd.ToString('yyyy-MM-dd HH:mm:ss') } else { '' }
-                                                                                                Type       = if ($null -eq $mission.Type) { '' } else { ([string]$mission.Type).Trim() }
-                                                                                                IsCheck    = (ConvertTo-FaisBool $mission.IsCheck)
-                                                                                                IsComplete = (ConvertTo-FaisBool $mission.IsComplete)
-                                                                                                NumOpting  = $mission.OptingEvents
-                                                                                                Level      = $mission.Level
-                                                                                }
-                                                                }
-                                                )
-
-                                                $debt = 0.0
-                                                if ($null -ne $Student.SimDebt -and [string]$Student.SimDebt -ne '') { [void][double]::TryParse([string]$Student.SimDebt, [ref]$debt) }
-                                                # Blank (or no DiscontinuityScore column): counted from the syllabus once SoftWeights is read
-                                                $disc = $null
-                                                $discNum = 0.0
-                                                if ($null -ne $Student.DiscontinuityScore -and [string]$Student.DiscontinuityScore -ne '' -and
-                                                                [double]::TryParse([string]$Student.DiscontinuityScore, [ref]$discNum)) { $disc = $discNum }
-                                                $priority = 0.0
-                                                if ($null -ne $Student.Priority -and [string]$Student.Priority -ne '') { [void][double]::TryParse([string]$Student.Priority, [ref]$priority) }
-
-                                                # MasterData only says TRUE/FALSE, so the hooked sim is taken to be the latest one flown
-                                                $unsatSim = ConvertTo-FaisBool $Student.UnsatSim
-                                                $unsatFlight = ConvertTo-FaisBool $Student.UnsatFlight
-                                                $onHold = ConvertTo-FaisBool $Student.OnHold
-                                                $unsatSimType = if ($unsatSim) { Get-LastSimType -Student ([PSCustomObject]@{ Syllabus = $cleanSyllabus }) } else { '' }
-
-                                                [PSCustomObject]@{
-                                                                ID                      = $Student.SPKey
-                                                                Name                    = ([string]$Student.SPName).Trim()
-                                                                IsCap                   = (ConvertTo-FaisBool $Student.IsCap)
-                                                                IsInternational         = (ConvertTo-FaisBool $Student.IsInternational)
-                                                                Priority                = $priority
-                                                                UnsatSim                = $unsatSim
-                                                                UnsatSimType            = $unsatSimType
-                                                                UnsatFlight             = $unsatFlight
-                                                                # What MasterData holds now: Export writes UnsatSim / UnsatFlight / OnHold back only when they differ
-                                                                UnsatSimInMasterData    = $unsatSim
-                                                                UnsatFlightInMasterData = $unsatFlight
-                                                                OnHold                  = $onHold
-                                                                OnHoldInMasterData      = $onHold
-                                                                SimDebt                 = $debt
-                                                                DiscontinuityScore      = $disc
-                                                                Syllabus                = $cleanSyllabus
-                                                                Absences                = @()
-                                                                Reservations            = @()
-                                                                SyllabusRevision        = 0
-                                                }
+                                                ConvertTo-FaisStudent -Row $Student -Syllabus $studentSyllabus
                                 }
                 )
                 Close-FaisWorkbookForRead $outputBook
@@ -291,7 +247,126 @@ function IngestData {
                                 Formations      = $Formations
                                 SoftWeights     = $SoftWeights
                                 StudentAbsences = $StudentAbsences
+                                # Shown on screen at start (the console is hidden): students past -MaxStudents are left out
+                                RosterWarning   = $rosterWarning
                 }
+}
+
+
+# How many students FAIS reads from MasterData's Students sheet (the first ones, top down).
+# Add Students warns when the sheet goes past it.
+function Get-FaisMaxStudents {
+                return 200
+}
+
+
+# One student as FAIS holds them, from their row on MasterData's Students sheet (SPKey, SPName,
+# IsCAP, IsInternational, Priority, UnsatSim, UnsatFlight, OnHold, SimDebt, DiscontinuityScore)
+# and their syllabus rows (their tab in OutputSchedule, or the MasterData Syllabus). IngestData
+# builds every student with it, and Add Students the ones it adds, so both come out the same.
+# A blank DiscontinuityScore stays $null: Initialize-StudentDiscontinuity counts it.
+function ConvertTo-FaisStudent {
+                param (
+                                $Row,
+                                [array]$Syllabus = @()
+                )
+
+                # Normalize each mission into the standard syllabus object
+                $cleanSyllabus = @(
+                                foreach ($mission in $Syllabus) {
+                                                if ($null -eq $mission -or [string]::IsNullOrWhiteSpace([string]$mission.Mission)) { continue }
+                                                $etd = Parse-ETD $mission.ETD
+                                                [PSCustomObject]@{
+                                                                SyllabusID = $mission.SyllabusID
+                                                                Mission    = ([string]$mission.Mission).Trim()
+                                                                Prereqs    = $mission.Prereqs
+                                                                Instructor = if ($null -eq $mission.Instructor) { '' } else { [string]$mission.Instructor }
+                                                                ETD        = if ($null -ne $etd) { $etd.ToString('yyyy-MM-dd HH:mm:ss') } else { '' }
+                                                                Type       = if ($null -eq $mission.Type) { '' } else { ([string]$mission.Type).Trim() }
+                                                                IsCheck    = (ConvertTo-FaisBool $mission.IsCheck)
+                                                                IsComplete = (ConvertTo-FaisBool $mission.IsComplete)
+                                                                NumOpting  = $mission.OptingEvents
+                                                                Level      = $mission.Level
+                                                }
+                                }
+                )
+
+                $debt = 0.0
+                if ($null -ne $Row.SimDebt -and [string]$Row.SimDebt -ne '') { [void][double]::TryParse([string]$Row.SimDebt, [ref]$debt) }
+                # Blank (or no DiscontinuityScore column): counted from the syllabus once SoftWeights is read
+                $disc = $null
+                $discNum = 0.0
+                if ($null -ne $Row.DiscontinuityScore -and [string]$Row.DiscontinuityScore -ne '' -and
+                                [double]::TryParse([string]$Row.DiscontinuityScore, [ref]$discNum)) { $disc = $discNum }
+                $priority = 0.0
+                if ($null -ne $Row.Priority -and [string]$Row.Priority -ne '') { [void][double]::TryParse([string]$Row.Priority, [ref]$priority) }
+
+                # MasterData only says TRUE/FALSE, so the hooked sim is taken to be the latest one flown
+                $unsatSim = ConvertTo-FaisBool $Row.UnsatSim
+                $unsatFlight = ConvertTo-FaisBool $Row.UnsatFlight
+                $onHold = ConvertTo-FaisBool $Row.OnHold
+                $unsatSimType = if ($unsatSim) { Get-LastSimType -Student ([PSCustomObject]@{ Syllabus = $cleanSyllabus }) } else { '' }
+
+                return [PSCustomObject]@{
+                                ID                      = $Row.SPKey
+                                Name                    = ([string]$Row.SPName).Trim()
+                                IsCap                   = (ConvertTo-FaisBool $Row.IsCap)
+                                IsInternational         = (ConvertTo-FaisBool $Row.IsInternational)
+                                Priority                = $priority
+                                UnsatSim                = $unsatSim
+                                UnsatSimType            = $unsatSimType
+                                UnsatFlight             = $unsatFlight
+                                # What MasterData holds now: Export writes UnsatSim / UnsatFlight / OnHold back only when they differ
+                                UnsatSimInMasterData    = $unsatSim
+                                UnsatFlightInMasterData = $unsatFlight
+                                OnHold                  = $onHold
+                                OnHoldInMasterData      = $onHold
+                                SimDebt                 = $debt
+                                DiscontinuityScore      = $disc
+                                Syllabus                = $cleanSyllabus
+                                Absences                = @()
+                                Reservations            = @()
+                                SyllabusRevision        = 0
+                }
+}
+
+
+# The students Add Students has just put on MasterData's Students sheet, as FAIS holds them (the
+# same as IngestData will read them at the next start): each from their tab in OutputSchedule
+# (a tab that was already there keeps its progress), else -SyllabusRows (the blank tab), with
+# Priority 1, SimDebt 0, no unsat or HOLD, and DiscontinuityScore counted from the syllabus.
+#   -Added: {Name; ID; IsCap; IsInternational} (Add-MasterDataStudents' Added)
+function Read-NewStudents {
+                param (
+                                [array]$Added = @(),
+                                [string]$OutputPath,
+                                [array]$SyllabusRows = @(),
+                                [array]$Instructors = @(),
+                                $SoftWeights
+                )
+
+                $book = Open-FaisWorkbookForRead -Path $OutputPath
+                try {
+                                $made = @(
+                                                foreach ($a in $Added) {
+                                                                if ($null -eq $a) { continue }
+                                                                $tabName = ([string]$a.Name).Trim()
+                                                                $tabRows = $SyllabusRows
+                                                                if ($null -ne $book.Package -and $null -ne $book.Package.Workbook.Worksheets[$tabName]) {
+                                                                                try { $tabRows = @(Import-Excel -ExcelPackage $book.Package -WorksheetName $tabName -ErrorAction Stop) }
+                                                                                catch { Write-Host "WARNING: Could not read $tabName's tab in OutputSchedule ($($_.Exception.Message)). Using the master Syllabus." -ForegroundColor Yellow }
+                                                                }
+                                                                $sheetRow = [PSCustomObject]@{
+                                                                                SPKey = $a.ID; SPName = $tabName; IsCap = [bool]$a.IsCap; IsInternational = [bool]$a.IsInternational; Priority = 1
+                                                                                UnsatSim = $false; UnsatFlight = $false; OnHold = $false; SimDebt = 0; DiscontinuityScore = $null
+                                                                }
+                                                                ConvertTo-FaisStudent -Row $sheetRow -Syllabus $tabRows
+                                                }
+                                )
+                }
+                finally { Close-FaisWorkbookForRead $book }
+                [void](Initialize-StudentDiscontinuity -Students $made -Instructors $Instructors -SoftWeights $SoftWeights)
+                return $made
 }
 
 
