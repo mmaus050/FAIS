@@ -9,7 +9,8 @@
 #      (re-read whenever MasterData is saved), or are pasted from Excel (Paste lines) or typed; hardcode IPs and
 #      students, see the + / - and rule flags.
 #      Add Student Absence blocks students off (saved to MasterData's StudentAbsences sheet right away)
-#      Add Students puts new students on MasterData's Students sheet and gives them a tab (saved right away)
+#      Add Students (from Big Boards or typed) puts new students on MasterData's Students sheet and gives
+#      them a tab, with their progress when they come from a Big Board (saved right away)
 #   4. "Fill this day" or "Fill all days": the scheduler fills the open lines, you review it
 #   5. Export, all or nothing, for the filled days: OutputSchedule.xlsx (MasterSchedule, other exported
 #      days kept, + each student's syllabus tab), SimDebt, DiscontinuityScore + cleaned-up unsats to MasterData, and

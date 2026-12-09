@@ -10,13 +10,19 @@
 #        MasterData.lnk       -> MasterData.xlsx in this folder
 #        OutputSchedule.lnk   -> OutputSchedule.xlsx in this folder
 #        RUNME.lnk / RUNME.cmd -> powershell.exe -File RUNME.ps1 (this folder)
-#   4. Paste student names (Last, First). Writes them onto:
+#   4. Add students: Upload Big Boards (one or more files: everyone on them goes
+#      in the names box, written Last, First) and / or paste student names
+#      (Last, First). Writes them onto:
 #        MasterData Students     (SPName / IsCAP / IsInternational, current columns)
-#        String Tracker          (StudentName column — OutputSchedule.xlsx first,
+#        String Tracker          (StudentName column - OutputSchedule.xlsx first,
 #                                 then MasterData.xlsx if that is where the sheet is)
-#      Asks if anyone is CAP or International, and creates a blank syllabus tab
-#      per new student in OutputSchedule.xlsx (same layout as the tabs already
-#      there). Existing String Tracker names are not duplicated.
+#      Asks if anyone is CAP or International, and creates a syllabus tab per new
+#      student in OutputSchedule.xlsx (same layout as the tabs already there):
+#      blank for a pasted name; for a student from a Big Board, with their
+#      progress on it (each event they have an entry for is complete, with its
+#      IP and date) and their SimDebt from those events. OutputSchedule.xlsx is
+#      made if it is not there yet and a Big Board student needs a tab.
+#      Existing String Tracker names are not duplicated.
 #
 # Put FAISlogo.ico in:
 #   <this folder>\App Icons\FAISlogo.ico
@@ -26,7 +32,7 @@
 #   <this folder>\ImportExcel
 # so this script can copy it to:
 #   <Documents>\WindowsPowerShell\Modules\ImportExcel
-# That is the CurrentUser module path for Windows PowerShell 5.1 — the same
+# That is the CurrentUser module path for Windows PowerShell 5.1 - the same
 # place Install-Module ImportExcel -Scope CurrentUser would put it.
 #
 # Documents (and therefore the module path) includes a DOD ID folder. On this
@@ -50,14 +56,14 @@
 # then falls back to one folder up if a copy was left there by an older RUNME.
 #
 # OutputSchedule.xlsx stays next to this script. A Desktop shortcut
-# (OutputSchedule.lnk) opens that workbook — the file is not copied to the
+# (OutputSchedule.lnk) opens that workbook - the file is not copied to the
 # Desktop. Older RUNME copies on the Desktop are moved back here if this
 # folder does not already have one (never overwrite a live local workbook).
 #
 # Run this script from the FAIS folder (the same folder as FAIS.ps1).
 #
 # Windows binds the Open verb for .ps1/.psm1 to notepad.exe. Double-clicking
-# a script NEVER runs it — it opens Notepad. That is by design (and STIG).
+# a script NEVER runs it - it opens Notepad. That is by design (and STIG).
 # Do not change the file association.
 #
 # How to run this file:
@@ -87,7 +93,7 @@ param (
     # Also write a copy of the FAIS launcher to the current user's Start Menu Programs folder.
     [switch]$StartMenu,
 
-    # Setup only: skip the paste-names / CAP / International dialogs.
+    # Setup only: skip the Add Students dialogs (Big Boards / names, CAP / International).
     [switch]$SkipAddStudents
 )
 
@@ -99,7 +105,7 @@ if ($env:OS -ne 'Windows_NT') {
 }
 
 # Hide the console so the terminal is not sitting on screen. WinForms dialogs
-# still show. Never Start-Process a .ps1/.psm1 — that opens Notepad.
+# still show. Never Start-Process a .ps1/.psm1 - that opens Notepad.
 function Hide-RunmeConsole {
     try {
         if (-not ('FAIS.RunmeNative' -as [type])) {
@@ -324,7 +330,7 @@ function Save-RunmeTeamsLocation {
 
 # CreateProcess (UseShellExecute = $false). File associations are never
 # consulted, so a .ps1/.psm1 cannot open in Notepad. FileName must be an
-# .exe — never a script. ArgumentList is ONE string (PS 5.1 array quoting
+# .exe - never a script. ArgumentList is ONE string (PS 5.1 array quoting
 # is broken and can drop -File, after which the path is ShellExecute'd).
 function Start-RunmePowerShellFile {
     param (
@@ -431,7 +437,7 @@ try { Write-RunmeCmdLauncher -Folder $faisRoot } catch { }
 # The Documents path contains a DOD ID folder (currently 1595161645A). On
 # another computer that folder is two levels up from this script
 # (C:\Users\<DoDID>\Desktop\FAIS9.1 -> C:\Users\<DoDID>). Use that folder
-# name as-is — do not prompt, do not append A. 1:1 swap that folder only;
+# name as-is - do not prompt, do not append A. 1:1 swap that folder only;
 # the rest of the path stays the same.
 # PowerShell looks there automatically, so FAIS.ps1's
 #   Import-Module ImportExcel
@@ -510,7 +516,7 @@ if (-not (Test-Path -LiteralPath $powershell)) {
     return
 }
 
-# Launch FAIS.ps1 through powershell.exe (never the .ps1 itself — that opens
+# Launch FAIS.ps1 through powershell.exe (never the .ps1 itself - that opens
 # Notepad). -WindowStyle Hidden keeps the terminal off screen; WPF/WinForms still show.
 $arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$faisScript`""
 
@@ -637,10 +643,10 @@ finally {
     [GC]::WaitForPendingFinalizers()
 }
 
-# --- Add students: paste Last, First, mark CAP / International, write Excel ---
-# Parser, Students-sheet write, String Tracker StudentName write, and blank
-# syllabus tabs live in THIS script so a stale PowerShell 5.1 module export
-# list cannot break Add Students. FAIS Modules\*.psm1 are NOT imported here.
+# --- Add students: Big Boards and / or Last, First, CAP / International, write Excel ---
+# Parser, Big Board reader, Students-sheet write, String Tracker StudentName
+# write, and syllabus tabs live in THIS script so a stale PowerShell 5.1 module
+# export list cannot break Add Students. FAIS Modules\*.psm1 are NOT imported here.
 # Loading DataManipulation.psm1, DataUpload.psm1, and PreRunMenu.psm1 was
 # opening those three files in Notepad (Open verb / ShellExecute).
 if ($SkipAddStudents) {
@@ -753,26 +759,821 @@ function Test-RunmeFileWritable {
     }
 }
 
+# --- Big Boards: everyone on them, as new students who start with their progress ---
+# The same reading and name matching as FAIS's Update Syllabi and Add Students
+# (Modules\SyllabusImport.psm1), kept here so RUNME runs without the modules.
+# A Big Board has a heading row with a Student Name column followed by the events,
+# each over its own columns (date, status, grade, IP). A student's entry for an
+# event is anything in its columns: its first cell, a date, is the event's ETD and
+# its last name-like text the IP. Names on it are First Last ("Casey B. Quill").
+
+# Words that are never part of a name: ranks, titles and suffixes
+$script:RunmeNameDropWords = @('2d', '2nd', '1st', '2lt', '1lt', 'lt', 'ltc', 'col', 'capt', 'cpt', 'maj', 'ltjg', 'lcdr', 'cdr', 'civ',
+    'mr', 'mrs', 'ms', 'dr', 'usaf', 'usn', 'usmc', 'ret', 'jr', 'sr', 'ii', 'iii', 'iv')
+# Words kept after the first names when a name is written Last, First ("Quill, Cy Jr.")
+$script:RunmeNameSuffixWords = @('jr', 'sr', 'ii', 'iii', 'iv')
+# Little words that belong to the last name after them ("Ana De La Cruz" is "De La Cruz, Ana")
+$script:RunmeNameParticles = @('da', 'de', 'del', 'della', 'der', 'di', 'du', 'la', 'le', 'van', 'von', 'st')
+# How two names match, best first. Reversed: one of them was read last name first, with no comma.
+$script:RunmeNameMatchKinds = @('Exact', 'Given', 'LastOnly', 'ReversedExact', 'ReversedGiven')
+
+function ConvertTo-RunmeCellText {
+    param ($Value)
+
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [double] -and $Value -eq [math]::Floor($Value) -and [math]::Abs($Value) -lt 1e9) { return ([long]$Value).ToString() }
+    return ([string]$Value).Trim()
+}
+
+function ConvertTo-RunmeNumber {
+    param ($Value)
+
+    if ($null -eq $Value) { return 0.0 }
+    if ($Value -is [double] -or $Value -is [int] -or $Value -is [long] -or $Value -is [decimal]) { return [double]$Value }
+    $num = 0.0
+    if ([double]::TryParse(([string]$Value).Trim(), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$num)) { return $num }
+    return 0.0
+}
+
+# A Big Board date cell as [datetime], or $null: "07-24-2026-1500" (the board's own),
+# a real date, an Excel serial, or a date written out ("7/24/2026 15:00")
+function ConvertTo-RunmeBoardDate {
+    param ($Value)
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) {
+        if ($Value.Year -ge 1950) { return $Value }
+        return $null
+    }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    if ($Value -is [double] -or $Value -is [int] -or $Value -is [long] -or $Value -is [decimal]) {
+        $serial = [double]$Value
+        if ($serial -ge 20000 -and $serial -lt 2958466) { return [datetime]::FromOADate($serial) }
+        return $null
+    }
+    $text = ([string]$Value).Trim()
+    $dt = [datetime]::MinValue
+    if ($text -match '^\d{1,2}-\d{1,2}-\d{4}-\d{4}$') {
+        if ([datetime]::TryParseExact($text, 'M-d-yyyy-HHmm', $inv, [System.Globalization.DateTimeStyles]::None, [ref]$dt)) { return $dt }
+        return $null
+    }
+    $num = 0.0
+    if ($text -match '^\d+(\.\d+)?$') {
+        if ([double]::TryParse($text, [System.Globalization.NumberStyles]::Float, $inv, [ref]$num) -and $num -ge 20000 -and $num -lt 2958466) { return [datetime]::FromOADate($num) }
+        return $null
+    }
+    if ($text -match '\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}' -and [datetime]::TryParse($text, [System.Globalization.CultureInfo]::CurrentCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dt)) { return $dt }
+    return $null
+}
+
+# The IP in a Big Board entry: its last text that is not a status (Complete), a grade
+# (G, E, U) or a number
+function Get-RunmeBoardInstructor {
+    param ([string[]]$Texts = @())
+
+    for ($i = $Texts.Count - 1; $i -ge 0; $i--) {
+        $t = $Texts[$i]
+        if ($t -match '^[A-Za-z]{1,2}$' -or $t -match '^(?i)((in)?completed?|inc|exec|cnx|sched(uled)?)$') { continue }
+        if ($t -notmatch '[A-Za-z]{2}') { continue }
+        return $t
+    }
+    return ''
+}
+
+# One Big Board file: {Title; Facts; People; Error}. Each fact is an event a student has
+# an entry for: {Student (as the board has them); Mission; ETD ([datetime] or $null);
+# Instructor}. It is read even while Excel has it open (the last saved copy).
+function Read-RunmeBigBoard {
+    param ([string]$Path)
+
+    $fileName = [System.IO.Path]::GetFileName([string]$Path)
+    $out = [PSCustomObject]@{ Title = ''; Facts = @(); People = @(); Error = '' }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        $out.Error = "$Path was not found."
+        return $out
+    }
+
+    $stream = $null
+    $pkg = $null
+    try {
+        try {
+            $stream = New-Object System.IO.FileStream -ArgumentList $Path, 'Open', 'Read', 'ReadWrite'
+            $pkg = New-Object OfficeOpenXml.ExcelPackage
+            $pkg.Load($stream)
+        }
+        catch {
+            $out.Error = "Could not open $fileName ($($_.Exception.Message)). Pick the .xlsx file."
+            return $out
+        }
+
+        foreach ($ws in @($pkg.Workbook.Worksheets)) {
+            if ($null -eq $ws.Dimension) { continue }
+            $lastRow = [int]$ws.Dimension.End.Row
+            $lastCol = [int]$ws.Dimension.End.Column
+            $block = $ws.Cells[1, 1, $lastRow, $lastCol].Value
+            if (-not ($block -is [System.Array] -and $block.Rank -eq 2)) { continue }
+
+            # The heading row (in the first 20): Student Name, then at least 3 event codes
+            $headRow = -1
+            $studentCol = -1
+            $events = $null
+            $scanTo = [math]::Min(20, $lastRow)
+            for ($r = 0; $r -lt $scanTo -and $headRow -lt 0; $r++) {
+                $sc = -1
+                for ($c = 0; $c -lt $lastCol; $c++) {
+                    $v = $block[$r, $c]
+                    if ($null -eq $v) { continue }
+                    $key = ((ConvertTo-RunmeCellText $v) -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+                    if ($key -eq 'studentname' -or $key -eq 'student') { $sc = $c; break }
+                }
+                if ($sc -lt 0) { continue }
+                $starts = @(for ($c = $sc + 1; $c -lt $lastCol; $c++) { $v = $block[$r, $c]; if ($null -ne $v -and (ConvertTo-RunmeCellText $v) -ne '') { $c } })
+                $boardEvents = New-Object System.Collections.Generic.List[object]
+                for ($i = 0; $i -lt $starts.Count; $i++) {
+                    $name = ConvertTo-RunmeCellText $block[$r, $starts[$i]]
+                    if (@('track', 'org', 'organization', 'class', 'flight') -contains (($name -replace '[^a-zA-Z0-9]', '').ToLowerInvariant())) { continue }
+                    $lastOfEvent = if ($i + 1 -lt $starts.Count) { $starts[$i + 1] - 1 } else { $lastCol - 1 }
+                    $boardEvents.Add([PSCustomObject]@{ Name = $name; First = $starts[$i]; Last = $lastOfEvent })
+                }
+                $codes = @($boardEvents.ToArray() | Where-Object { $_.Name -match '^[A-Za-z]{1,4}\d{2,5}' })
+                if ($codes.Count -lt 3) { continue }
+                $headRow = $r
+                $studentCol = $sc
+                $events = $boardEvents.ToArray()
+            }
+            if ($headRow -lt 0) { continue }
+
+            # The title above the headings ("Scheduling Aid for Organization ...")
+            $title = ''
+            for ($r = 0; $r -lt $headRow -and $title -eq ''; $r++) {
+                for ($c = 0; $c -lt $lastCol; $c++) {
+                    $v = $block[$r, $c]
+                    if ($null -eq $v) { continue }
+                    $title = ConvertTo-RunmeCellText $v
+                    if ($title -ne '') { break }
+                }
+            }
+
+            $facts = New-Object System.Collections.Generic.List[object]
+            $people = New-Object System.Collections.Generic.List[string]
+            $texts = New-Object System.Collections.Generic.List[string]
+            for ($r = $headRow + 1; $r -lt $lastRow; $r++) {
+                $student = ConvertTo-RunmeCellText $block[$r, $studentCol]
+                if ($student -eq '' -or @('For Sale', 'Need Form SP', 'NEED SP', 'NEED IP', 'SIM IP') -contains $student) { continue }
+                $people.Add($student)
+                foreach ($ev in $events) {
+                    $etd = $null
+                    $texts.Clear()
+                    for ($c = $ev.First; $c -le $ev.Last; $c++) {
+                        $v = $block[$r, $c]
+                        if ($null -eq $v) { continue }
+                        $cellText = ConvertTo-RunmeCellText $v
+                        if ($cellText -eq '') { continue }
+                        if ($texts.Count -eq 0 -and $null -eq $etd) {
+                            $etd = ConvertTo-RunmeBoardDate $v
+                            if ($null -ne $etd) { continue }
+                        }
+                        $texts.Add($cellText)
+                    }
+                    if ($null -eq $etd -and $texts.Count -eq 0) { continue }
+                    $facts.Add([PSCustomObject]@{ Student = $student; Mission = $ev.Name; ETD = $etd; Instructor = (Get-RunmeBoardInstructor -Texts $texts.ToArray()) })
+                }
+            }
+            $out.Title = $title
+            $out.Facts = $facts.ToArray()
+            $out.People = $people.ToArray()
+            return $out
+        }
+        $out.Error = "$fileName is not a Big Board (a Student Name column followed by the events), so no one was added from it."
+    }
+    catch {
+        $out.Error = "Could not read $fileName : $($_.Exception.Message)"
+    }
+    finally {
+        if ($null -ne $pkg) { try { $pkg.Dispose() } catch { } }
+        if ($null -ne $stream) { try { $stream.Close() } catch { } }
+    }
+    return $out
+}
+
+# Part of a name as lower-case words: periods and apostrophes go, other marks split
+# words, and ranks / titles / suffixes are dropped
+function ConvertTo-RunmeNameWords {
+    param ([string]$Text)
+
+    $s = ($Text.ToLowerInvariant() -replace "['.]", '') -replace '[^\p{L}\p{Nd}]', ' '
+    return @($s -split '\s+' | Where-Object { $_ -ne '' -and $script:RunmeNameDropWords -notcontains $_ })
+}
+
+# Every way a name can be read: {Key; Readings}, each reading {Last; Given; Reversed}.
+# "Quill, Casey B." -> quill / casey b. "Casey B. Quill" -> all last name; quill / casey b;
+# and, reversed, casey / b quill.
+function ConvertTo-RunmePersonName {
+    param ([string]$Name)
+
+    $text = ([string]$Name -replace '\[[^\]]*\]', ' ') -replace '\([^\)]*\)', ' '
+    $readings = New-Object System.Collections.Generic.List[object]
+    $comma = $text.IndexOf(',')
+    if ($comma -ge 0) {
+        $last = @(ConvertTo-RunmeNameWords $text.Substring(0, $comma))
+        $given = @(ConvertTo-RunmeNameWords $text.Substring($comma + 1))
+        if ($last.Count -gt 0) { $readings.Add([PSCustomObject]@{ Last = ($last -join ' '); Given = $given; Reversed = $false }) }
+        return [PSCustomObject]@{ Key = (($last -join ' ') + '|' + ($given -join ' ')); Readings = $readings.ToArray() }
+    }
+
+    $words = @(ConvertTo-RunmeNameWords $text)
+    $n = $words.Count
+    if ($n -gt 0) { $readings.Add([PSCustomObject]@{ Last = ($words -join ' '); Given = @(); Reversed = $false }) }
+    for ($k = 1; $k -lt $n; $k++) {
+        $front = @($words[0..($k - 1)])
+        $back = @($words[$k..($n - 1)])
+        if ($back[0].Length -gt 1) { $readings.Add([PSCustomObject]@{ Last = ($back -join ' '); Given = $front; Reversed = $false }) }
+        if ($front[0].Length -gt 1) { $readings.Add([PSCustomObject]@{ Last = ($front -join ' '); Given = $back; Reversed = $true }) }
+    }
+    return [PSCustomObject]@{ Key = ($words -join ' '); Readings = $readings.ToArray() }
+}
+
+# How two lists of first names agree: 'Exact', 'LastOnly' (one has none), 'Given' (word by
+# word as far as both go, an initial agreeing with any name it starts), or '' (they differ)
+function Get-RunmeGivenNameMatch {
+    param ([string[]]$A = @(), [string[]]$B = @())
+
+    if ($A.Count -eq 0 -and $B.Count -eq 0) { return 'Exact' }
+    if ($A.Count -eq 0 -or $B.Count -eq 0) { return 'LastOnly' }
+    if (($A -join ' ') -eq ($B -join ' ')) { return 'Exact' }
+    $n = [math]::Min($A.Count, $B.Count)
+    for ($i = 0; $i -lt $n; $i++) {
+        $x = [string]$A[$i]
+        $y = [string]$B[$i]
+        if ($x -eq $y) { continue }
+        if (($x.Length -eq 1 -and $y.StartsWith($x)) -or ($y.Length -eq 1 -and $x.StartsWith($y))) { continue }
+        return ''
+    }
+    return 'Given'
+}
+
+# How a known name matches another (both from ConvertTo-RunmePersonName): {Kind; Last}, or
+# $null when they can't be the same person
+function Get-RunmePersonNameMatch {
+    param ($Known, $Other)
+
+    $best = -1
+    $bestLast = ''
+    foreach ($a in @($Known.Readings)) {
+        foreach ($b in @($Other.Readings)) {
+            if ($a.Last -ne $b.Last) { continue }
+            $kind = Get-RunmeGivenNameMatch -A $a.Given -B $b.Given
+            if ($kind -eq '') { continue }
+            if ($a.Reversed -or $b.Reversed) {
+                if ($kind -eq 'LastOnly') { continue }
+                $kind = "Reversed$kind"
+            }
+            $rank = [array]::IndexOf($script:RunmeNameMatchKinds, $kind)
+            if ($best -lt 0 -or $rank -lt $best) { $best = $rank; $bestLast = $a.Last }
+        }
+    }
+    if ($best -lt 0) { return $null }
+    return [PSCustomObject]@{ Kind = $script:RunmeNameMatchKinds[$best]; Last = $bestLast }
+}
+
+# People (anything with a Name) by every last name their name can be read with
+function New-RunmePersonIndex {
+    param ([array]$Items = @())
+
+    $index = @{}
+    $id = 0
+    foreach ($item in $Items) {
+        if ($null -eq $item -or [string]::IsNullOrWhiteSpace([string]$item.Name)) { continue }
+        $person = ConvertTo-RunmePersonName ([string]$item.Name)
+        $entry = [PSCustomObject]@{ Id = $id; Item = $item; Person = $person }
+        $id++
+        foreach ($last in @($person.Readings | ForEach-Object { $_.Last } | Select-Object -Unique)) {
+            if (-not $index.ContainsKey($last)) { $index[$last] = New-Object System.Collections.Generic.List[object] }
+            $index[$last].Add($entry)
+        }
+    }
+    return $index
+}
+
+# The people in -Index a name matches best: {Kind; Last; Hits}
+function Find-RunmePersonMatch {
+    param ($Person, [hashtable]$Index)
+
+    $best = -1
+    $bestLast = ''
+    $hits = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    foreach ($reading in @($Person.Readings)) {
+        if (-not $Index.ContainsKey($reading.Last)) { continue }
+        foreach ($entry in $Index[$reading.Last]) {
+            if ($seen.ContainsKey($entry.Id)) { continue }
+            $seen[$entry.Id] = $true
+            $m = Get-RunmePersonNameMatch -Known $entry.Person -Other $Person
+            if ($null -eq $m) { continue }
+            $rank = [array]::IndexOf($script:RunmeNameMatchKinds, $m.Kind)
+            if ($best -lt 0 -or $rank -lt $best) { $best = $rank; $bestLast = $m.Last; $hits.Clear() }
+            if ($rank -eq $best) { $hits.Add($entry.Item) }
+        }
+    }
+    $kind = if ($best -ge 0) { $script:RunmeNameMatchKinds[$best] } else { '' }
+    return [PSCustomObject]@{ Kind = $kind; Last = $bestLast; Hits = $hits.ToArray() }
+}
+
+# The IP name to put on a syllabus event: the instructor it matches (as on MasterData's
+# Instructors sheet), else the name as the board has it, without its rank tag
+function Resolve-RunmeInstructor {
+    param ([string]$Name, [hashtable]$Index)
+
+    $plain = (($Name -replace '\s*\[.*?\]', '') -replace '\s+', ' ').Trim()
+    if ($plain -eq '') { return '' }
+    $found = Find-RunmePersonMatch -Person (ConvertTo-RunmePersonName $Name) -Index $Index
+    if (@($found.Hits).Count -eq 1) { return ([string]$found.Hits[0].Name).Trim() }
+    return $plain
+}
+
+# A name as Last, First: "Casey B. Quill" -> "Quill, Casey B."; "Ana M. Vega Ortiz" ->
+# "Vega Ortiz, Ana M." (every word after the last middle initial); "Ana De La Cruz" ->
+# "De La Cruz, Ana"; "Capt Cy Quill Jr." -> "Quill, Cy Jr."; all capitals -> each word
+# capitalized; one word stays one word. Ranks, titles and tags in [ ] or ( ) are left out,
+# and a name too long for an Excel sheet name (31) is shortened. '' for no name.
+function ConvertTo-RunmeLastFirstName {
+    param ([string]$Name)
+
+    $text = ([string]$Name -replace '\[[^\]]*\]', ' ') -replace '\([^\)]*\)', ' '
+    $text = ($text -replace '[\s\xA0]+', ' ').Trim().Trim(',').Trim()
+    if ($text -eq '') { return '' }
+    $caps = ($text -cnotmatch '\p{Ll}')
+    $textInfo = [System.Globalization.CultureInfo]::InvariantCulture.TextInfo
+
+    $wordsOf = {
+        param ([string]$Part, $SuffixList)
+        foreach ($w in @($Part -split '[\s,]+')) {
+            if ($w -eq '') { continue }
+            $plain = ($w.ToLowerInvariant() -replace "['.]", '')
+            if ($plain -eq '') { continue }
+            if ($caps -and $w -notmatch '\d') { $w = $textInfo.ToTitleCase($w.ToLowerInvariant()) }
+            if ($script:RunmeNameSuffixWords -contains $plain) { $SuffixList.Add($w); continue }
+            if ($script:RunmeNameDropWords -contains $plain) { continue }
+            $w
+        }
+    }
+    $isInitial = { param ([string]$Word) (($Word -replace "['.]", '').Length -eq 1) }
+
+    $suffixes = New-Object System.Collections.Generic.List[string]
+    $comma = $text.IndexOf(',')
+    if ($comma -ge 0) {
+        $last = @(& $wordsOf $text.Substring(0, $comma) $suffixes)
+        $given = @(& $wordsOf $text.Substring($comma + 1) $suffixes)
+    }
+    else {
+        $words = @(& $wordsOf $text $suffixes)
+        $n = $words.Count
+        if ($n -lt 2) { return ((@($words) + @($suffixes)) -join ' ').Trim() }
+        $start = $n - 1
+        for ($i = $n - 2; $i -ge 1; $i--) {
+            if (& $isInitial $words[$i]) { $start = $i + 1; break }
+        }
+        while ($start -gt 1 -and $script:RunmeNameParticles -contains ($words[$start - 1].ToLowerInvariant() -replace "['.]", '')) { $start-- }
+        $last = @($words[$start..($n - 1)])
+        $given = @($words[0..($start - 1)])
+    }
+    if ($last.Count -eq 0) { return ((@($given) + @($suffixes)) -join ' ').Trim() }
+    $lastText = $last -join ' '
+    if ($given.Count -eq 0) { return (@($lastText) + @($suffixes)) -join ' ' }
+
+    $full = "$lastText, $((@($given) + @($suffixes)) -join ' ')"
+    if ($full.Length -le 31 -or $given.Count -lt 2) { return $full }
+    $initials = @(foreach ($w in @($given | Select-Object -Skip 1)) { if (& $isInitial $w) { $w } else { $w.Substring(0, 1).ToUpperInvariant() + '.' } })
+    $short = "$lastText, $((@($given[0]) + $initials + @($suffixes)) -join ' ')"
+    if ($short.Length -le 31) { return $short }
+    return "$lastText, $($given[0])"
+}
+
+# Which people on the Big Boards are students MasterData already has, matched the way FAIS's
+# Update Syllabi matches a board's names: sets each person's Student (the student they are,
+# else $null) and Maybe (the students they could be when it can't be told: a student known by
+# last name only when two people on the boards have that last name, a name that fits more
+# than one student, or two people who fit the same student)
+function Resolve-RunmeBoardPeople {
+    param ([array]$People = @(), [array]$Students = @())
+
+    foreach ($p in $People) { $p.Student = $null; $p.Maybe = @() }
+    $have = @($Students | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.Name) })
+    if ($People.Count -eq 0 -or $have.Count -eq 0) { return }
+
+    $index = New-RunmePersonIndex -Items $have
+    $parsedOf = @{}
+    # Last name -> the different people on the boards who can have it (last-name-first readings aside)
+    $keysByLast = @{}
+    foreach ($p in $People) {
+        $parsed = ConvertTo-RunmePersonName ([string]$p.Raw)
+        $parsedOf[[string]$p.Id] = $parsed
+        foreach ($reading in @($parsed.Readings | Where-Object { -not $_.Reversed })) {
+            if (-not $keysByLast.ContainsKey($reading.Last)) { $keysByLast[$reading.Last] = New-Object System.Collections.Generic.HashSet[string] }
+            [void]$keysByLast[$reading.Last].Add($parsed.Key)
+        }
+    }
+
+    $byStudent = @{}
+    foreach ($p in $People) {
+        $match = Find-RunmePersonMatch -Person $parsedOf[[string]$p.Id] -Index $index
+        $hits = @($match.Hits)
+        if ($hits.Count -eq 0) { continue }
+        if ($hits.Count -gt 1 -or ($match.Kind -eq 'LastOnly' -and $keysByLast[$match.Last].Count -gt 1)) {
+            $p.Maybe = @($hits | ForEach-Object { ([string]$_.Name).Trim() })
+            continue
+        }
+        $p.Student = $hits[0]
+        $studentName = ([string]$hits[0].Name).Trim()
+        if (-not $byStudent.ContainsKey($studentName)) { $byStudent[$studentName] = New-Object System.Collections.Generic.List[object] }
+        $byStudent[$studentName].Add($p)
+    }
+
+    # A student two different people fit is only a maybe for both
+    foreach ($studentName in @($byStudent.Keys)) {
+        $fits = $byStudent[$studentName].ToArray()
+        if ($fits.Count -lt 2) { continue }
+        $same = $true
+        for ($i = 0; $i -lt $fits.Count -and $same; $i++) {
+            for ($j = $i + 1; $j -lt $fits.Count; $j++) {
+                if ($null -eq (Get-RunmePersonNameMatch -Known $parsedOf[[string]$fits[$i].Id] -Other $parsedOf[[string]$fits[$j].Id])) { $same = $false; break }
+            }
+        }
+        if (-not $same) {
+            foreach ($p in $fits) { $p.Student = $null; $p.Maybe = @($studentName) }
+        }
+    }
+}
+
+# Upload Big Boards: everyone on -Paths, each once (a person on two boards is one person:
+# the same name, or first names that agree). -Known: the people uploaded before, kept and
+# added to. Returns {Boards ({Path; File; Title; Count; Error}); People (everyone so far);
+# Found (the people on these boards)}. Each person: {Id; Name (Last, First); Raw (their name
+# on the board); Facts; Boards; Student; Maybe}
+function Read-RunmeBigBoardStudents {
+    param ([string[]]$Paths = @(), [array]$Students = @(), [array]$Known = @())
+
+    $everyone = New-Object System.Collections.Generic.List[object]
+    $byLast = @{}
+    $lastOf = {
+        param ([string]$Text)
+        $readings = @((ConvertTo-RunmePersonName $Text).Readings)
+        if ($readings.Count -eq 0) { return '' }
+        return [string]$readings[0].Last
+    }
+    foreach ($p in $Known) {
+        if ($null -eq $p) { continue }
+        $everyone.Add($p)
+        $last = & $lastOf ([string]$p.Name)
+        if (-not $byLast.ContainsKey($last)) { $byLast[$last] = New-Object System.Collections.Generic.List[object] }
+        $byLast[$last].Add($p)
+    }
+
+    $boards = New-Object System.Collections.Generic.List[object]
+    $onCall = @{}
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+        $fileName = [System.IO.Path]::GetFileName($path)
+        $read = Read-RunmeBigBoard -Path $path
+        if ([string]$read.Error -ne '') {
+            $boards.Add([PSCustomObject]@{ Path = $path; File = $fileName; Title = ''; Count = 0; Error = [string]$read.Error })
+            continue
+        }
+
+        $factsOf = @{}
+        foreach ($f in @($read.Facts)) {
+            $who = ([string]$f.Student).Trim()
+            if (-not $factsOf.ContainsKey($who)) { $factsOf[$who] = New-Object System.Collections.Generic.List[object] }
+            $factsOf[$who].Add($f)
+        }
+        $seen = @{}
+        $onBoard = @{}
+        foreach ($rawName in @($read.People)) {
+            $raw = ([string]$rawName).Trim()
+            if ($raw -eq '' -or $seen.ContainsKey($raw)) { continue }
+            $seen[$raw] = $true
+            $name = ConvertTo-RunmeLastFirstName $raw
+            if ($name -eq '') { continue }
+            $parsed = ConvertTo-RunmePersonName $name
+            $last = & $lastOf $name
+
+            $person = $null
+            if ($byLast.ContainsKey($last)) {
+                $same = @(foreach ($other in $byLast[$last]) {
+                    $m = Get-RunmePersonNameMatch -Known (ConvertTo-RunmePersonName ([string]$other.Name)) -Other $parsed
+                    if ($null -ne $m -and ($m.Kind -eq 'Exact' -or $m.Kind -eq 'Given')) { $other }
+                })
+                if ($same.Count -eq 1) { $person = $same[0] }
+            }
+            if ($null -eq $person) {
+                $person = [PSCustomObject]@{ Id = $everyone.Count; Name = $name; Raw = $raw; Facts = @(); Boards = @(); Student = $null; Maybe = @() }
+                $everyone.Add($person)
+                if (-not $byLast.ContainsKey($last)) { $byLast[$last] = New-Object System.Collections.Generic.List[object] }
+                $byLast[$last].Add($person)
+            }
+            if ($factsOf.ContainsKey($raw)) { $person.Facts = @($person.Facts) + $factsOf[$raw].ToArray() }
+            if (@($person.Boards) -notcontains $fileName) { $person.Boards = @($person.Boards) + @($fileName) }
+            $onBoard[[string]$person.Id] = $true
+            $onCall[[string]$person.Id] = $true
+        }
+        $label = if ([string]$read.Title -ne '') { "Big Board ($($read.Title))" } else { 'Big Board' }
+        $boards.Add([PSCustomObject]@{ Path = $path; File = $fileName; Title = $label; Count = $onBoard.Count; Error = '' })
+    }
+
+    $people = $everyone.ToArray()
+    Resolve-RunmeBoardPeople -People $people -Students $Students
+    $found = @($people | Where-Object { $onCall.ContainsKey([string]$_.Id) })
+    return [PSCustomObject]@{ Boards = $boards.ToArray(); People = $people; Found = $found }
+}
+
+# The names box after Upload Big Boards: -Text with each person on the boards who is not a
+# student already added on a line of their own, unless the box has the name. {Text; Added}
+function Add-RunmeBoardNameLines {
+    param ([string]$Text = '', [array]$People = @())
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $have = @{}
+    foreach ($line in @(([string]$Text -replace "`r", '') -split "`n")) {
+        $t = $line.Trim()
+        if ($t -eq '') { continue }
+        $lines.Add($line.TrimEnd())
+        $have[$t] = $true
+    }
+    $added = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $People) {
+        if ($null -eq $p -or $null -ne $p.Student) { continue }
+        $name = ([string]$p.Name).Trim()
+        if ($name -eq '' -or $have.ContainsKey($name)) { continue }
+        $have[$name] = $true
+        $lines.Add($name)
+        $added.Add($name)
+    }
+    return [PSCustomObject]@{ Text = ($lines.ToArray() -join "`r`n"); Added = $added.ToArray() }
+}
+
+# What Upload Big Boards read, for its message
+function Format-RunmeBoardUpload {
+    param ($Read, [string[]]$Added = @())
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($b in @($Read.Boards)) {
+        if ([string]$b.Error -ne '') { $lines.Add([string]$b.Error); continue }
+        $lines.Add("$($b.File): $($b.Count) student(s) - $($b.Title)")
+    }
+    $people = @($Read.Found | Where-Object { $null -ne $_ })
+    $have = @($people | Where-Object { $null -ne $_.Student })
+    $maybe = @($people | Where-Object { $null -eq $_.Student -and @($_.Maybe).Count -gt 0 })
+    $lines.Add('')
+    if ($Added.Count -gt 0) { $lines.Add("$($Added.Count) name(s) went in the box, written Last, First: check them, then press Next.") }
+    else { $lines.Add('No new names went in the box.') }
+    if ($have.Count -gt 0) { $lines.Add("Already students, so left out ($($have.Count)): $(@($have | ForEach-Object { ([string]$_.Student.Name).Trim() } | Sort-Object -Unique) -join '; ')") }
+    if ($maybe.Count -gt 0) { $lines.Add("Could be a student already there, so you are asked at Next ($($maybe.Count)): $(@($maybe | ForEach-Object { "$($_.Name) (could be $(@($_.Maybe) -join ' or '))" }) -join '; ')") }
+    return ($lines.ToArray() -join "`n")
+}
+
+# The names to add that could be students MasterData already has: {Name; Raw; Maybe}
+function Get-RunmeBoardMaybe {
+    param ([string[]]$Names = @(), [array]$People = @())
+
+    $byName = @{}
+    foreach ($p in $People) {
+        if ($null -ne $p -and @($p.Maybe).Count -gt 0) { $byName[([string]$p.Name).Trim()] = $p }
+    }
+    $maybes = foreach ($n in $Names) {
+        $p = $byName[([string]$n).Trim()]
+        if ($null -ne $p) { [PSCustomObject]@{ Name = ([string]$n).Trim(); Raw = [string]$p.Raw; Maybe = @($p.Maybe) } }
+    }
+    return @($maybes)
+}
+
+# Each new student with their Big Board entries (Facts): from the person on the boards with
+# their name, else, for a name changed in the box, the one person it still matches with first
+# names agreeing. A typed name gets none (a blank tab).
+function Add-RunmeBoardFacts {
+    param ([array]$Entries = @(), [array]$People = @())
+
+    $known = @($People | Where-Object { $null -ne $_ })
+    $byName = @{}
+    foreach ($p in $known) { $byName[([string]$p.Name).Trim()] = $p }
+    $index = $null
+    $withFacts = foreach ($e in $Entries) {
+        if ($null -eq $e) { continue }
+        $name = ([string]$e.Name).Trim()
+        $person = $byName[$name]
+        if ($null -eq $person -and $known.Count -gt 0) {
+            if ($null -eq $index) { $index = New-RunmePersonIndex -Items $known }
+            $match = Find-RunmePersonMatch -Person (ConvertTo-RunmePersonName $name) -Index $index
+            if (@($match.Hits).Count -eq 1 -and ($match.Kind -eq 'Exact' -or $match.Kind -eq 'Given')) { $person = $match.Hits[0] }
+        }
+        $facts = @()
+        if ($null -ne $person) { $facts = @($person.Facts) }
+        [PSCustomObject]@{ Name = $name; IsCap = [bool](ConvertTo-RunmeBool $e.IsCap); IsInternational = [bool](ConvertTo-RunmeBool $e.IsInternational); Facts = $facts }
+    }
+    return @($withFacts)
+}
+
+# What an event does to a student's SimDebt when it is flown, as FAIS counts it: flights
+# (FT5, FF5, AA5) +SimStopMult; transition sims (FI3, FE3, FI4, FE4) -TransSimRatio;
+# formation sims (FN3, FN4, AA4) -FormSimRatio. 0 without SoftWeights.
+function Get-RunmeSimDebtDelta {
+    param ([string]$MissionName, $SoftWeights)
+
+    if ($null -eq $SoftWeights) { return 0.0 }
+    if ($MissionName -like '*FT5*' -or $MissionName -like '*FF5*' -or $MissionName -like '*AA5*') { return [double]$SoftWeights.SimStopMult }
+    if ($MissionName -like '*FI3*' -or $MissionName -like '*FE3*' -or $MissionName -like '*FI4*' -or $MissionName -like '*FE4*') { return (0.0 - [double]$SoftWeights.TransSimRatio) }
+    if ($MissionName -like '*FN3*' -or $MissionName -like '*FN4*' -or $MissionName -like '*AA4*') { return (0.0 - [double]$SoftWeights.FormSimRatio) }
+    return 0.0
+}
+
+# A new student's tab with their progress on the Big Boards: a copy of the blank tab where
+# each event the boards have an entry for is complete, with the entry's IP (as MasterData's
+# Instructors sheet spells it) and date as the ETD (the latest entry when there are more).
+# Big Board events that are not in the syllabus are left out. {Rows; Complete; SimDebt}
+function New-RunmeBoardSyllabusRows {
+    param ([array]$SyllabusRows = @(), [array]$Facts = @(), $SoftWeights, [hashtable]$InstructorIndex = @{})
+
+    $best = @{}
+    foreach ($f in $Facts) {
+        if ($null -eq $f) { continue }
+        $key = ([string]$f.Mission).Trim().ToUpperInvariant()
+        if ($key -eq '') { continue }
+        $at = if ($null -ne $f.ETD) { [datetime]$f.ETD } else { [datetime]::MinValue }
+        if ($best.ContainsKey($key) -and $best[$key].At -gt $at) { continue }
+        $best[$key] = [PSCustomObject]@{ Fact = $f; At = $at }
+    }
+
+    $ipOf = @{}
+    $done = @{}
+    $rows = New-Object System.Collections.Generic.List[object]
+    $complete = 0
+    $debt = 0.0
+    foreach ($row in $SyllabusRows) {
+        if ($null -eq $row) { continue }
+        $copy = [ordered]@{}
+        foreach ($prop in $row.PSObject.Properties) { $copy[$prop.Name] = $prop.Value }
+        $mission = ([string]$row.Mission).Trim()
+        $key = $mission.ToUpperInvariant()
+        if ($key -ne '' -and $best.ContainsKey($key) -and -not $done.ContainsKey($key)) {
+            $done[$key] = $true
+            $fact = $best[$key].Fact
+            $rawIp = [string]$fact.Instructor
+            if (-not $ipOf.ContainsKey($rawIp)) { $ipOf[$rawIp] = Resolve-RunmeInstructor -Name $rawIp -Index $InstructorIndex }
+            $copy['IsComplete'] = $true
+            $copy['Instructor'] = $ipOf[$rawIp]
+            $copy['ETD'] = $(if ($null -ne $fact.ETD) { ([datetime]$fact.ETD).ToString('yyyy-MM-dd HH:mm:ss') } else { '' })
+            $complete++
+            $debt += [double](Get-RunmeSimDebtDelta -MissionName $mission -SoftWeights $SoftWeights)
+        }
+        $rows.Add([PSCustomObject]$copy)
+    }
+    return [PSCustomObject]@{ Rows = $rows.ToArray(); Complete = $complete; SimDebt = [math]::Round($debt, 4) }
+}
+
+# What Upload Big Boards checks the boards against, from MasterData: the students on the
+# Students sheet, the instructors (an IP is written the way the Instructors sheet spells
+# them) and the SoftWeights SimDebt is counted with (as FAIS reads them: TransSimRatio and
+# FormSimRatio times SimStopMult). A sheet that can't be read is left out.
+function Read-RunmeMasterDataLists {
+    param ([string]$MasterDataPath)
+
+    $out = [PSCustomObject]@{ Students = @(); Instructors = @(); SoftWeights = $null }
+    try {
+        $out.Students = @(Import-Excel -Path $MasterDataPath -WorksheetName 'Students' -ErrorAction Stop |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.SPName) } |
+            ForEach-Object { [PSCustomObject]@{ Name = ([string]$_.SPName).Trim() } })
+    }
+    catch { Write-Host "Could not read the Students sheet: $($_.Exception.Message)" -ForegroundColor Yellow }
+    try {
+        $out.Instructors = @(Import-Excel -Path $MasterDataPath -WorksheetName 'Instructors' -ErrorAction Stop |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.IPName) } |
+            ForEach-Object { [PSCustomObject]@{ Name = ([string]$_.IPName).Trim() } })
+    }
+    catch { Write-Host "Could not read the Instructors sheet: $($_.Exception.Message)" -ForegroundColor Yellow }
+    try {
+        $weights = @(Import-Excel -Path $MasterDataPath -WorksheetName 'SoftWeights' -ErrorAction Stop)
+        if ($weights.Count -gt 0 -and $null -ne $weights[0]) {
+            $stop = ConvertTo-RunmeNumber $weights[0].SimStopMult
+            $out.SoftWeights = [PSCustomObject]@{
+                SimStopMult   = $stop
+                TransSimRatio = (ConvertTo-RunmeNumber $weights[0].TransSimRatio) * $stop
+                FormSimRatio  = (ConvertTo-RunmeNumber $weights[0].FormSimRatio) * $stop
+            }
+        }
+    }
+    catch { Write-Host "Could not read the SoftWeights sheet (SimDebt starts at 0): $($_.Exception.Message)" -ForegroundColor Yellow }
+    return $out
+}
+
+# The sheets of a workbook that have something on them (name -> $true)
+function Get-RunmeFilledSheetNames {
+    param ([string]$Path)
+
+    $names = @{}
+    $stream = $null
+    $pkg = $null
+    try {
+        $stream = New-Object System.IO.FileStream -ArgumentList $Path, 'Open', 'Read', 'ReadWrite'
+        $pkg = New-Object OfficeOpenXml.ExcelPackage
+        $pkg.Load($stream)
+        foreach ($ws in @($pkg.Workbook.Worksheets)) {
+            if ($null -ne $ws.Dimension) { $names[[string]$ws.Name] = $true }
+        }
+    }
+    finally {
+        if ($null -ne $pkg) { try { $pkg.Dispose() } catch { } }
+        if ($null -ne $stream) { try { $stream.Close() } catch { } }
+    }
+    return $names
+}
+
+# Runs -Action. If it throws, each of -Files goes back to how it was (a file that was not
+# there is removed), so MasterData and OutputSchedule are written both or neither. Rethrows.
+function Invoke-RunmeWithFileBackup {
+    param ([string[]]$Files = @(), [Parameter(Mandatory)] [scriptblock]$Action)
+
+    $backupOf = @{}
+    try {
+        foreach ($target in $Files) {
+            if ([string]::IsNullOrWhiteSpace($target) -or $backupOf.ContainsKey($target)) { continue }
+            if (Test-Path -LiteralPath $target) {
+                $copy = Join-Path ([System.IO.Path]::GetTempPath()) ('RUNME_' + [guid]::NewGuid().ToString('N') + [System.IO.Path]::GetExtension($target))
+                Copy-Item -LiteralPath $target -Destination $copy -Force -ErrorAction Stop
+                $backupOf[$target] = $copy
+            }
+            else {
+                $backupOf[$target] = $null
+            }
+        }
+        & $Action
+    }
+    catch {
+        foreach ($target in @($backupOf.Keys)) {
+            try {
+                if ($null -ne $backupOf[$target]) { Copy-Item -LiteralPath $backupOf[$target] -Destination $target -Force -ErrorAction Stop }
+                elseif (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
+            }
+            catch {
+                Write-Host "Could not put $target back the way it was: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+        }
+        throw
+    }
+    finally {
+        foreach ($copy in @($backupOf.Values)) {
+            if ($null -ne $copy -and (Test-Path -LiteralPath $copy)) { Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
+# The names window: Upload Big Boards (one or more files: everyone on them goes in
+# the box, written Last, First) and / or type or paste names, one per line, as
+# Last, First. Returns the text in the box, or $null on cancel. -Text starts it
+# filled in (the names come back to fix when a line is not Last, First). -Upload
+# keeps what was uploaded while the window comes back ({People; Files; Folder}:
+# the people read from the boards so far, the boards read and the folder last
+# picked from). -Students: the students MasterData has (they are left out of the box).
 function Show-RunmeAddStudentsNameDialog {
+    param ([string]$Text = '', $Upload, [array]$Students = @())
+
     Initialize-RunmeWinForms
+    if ($null -eq $Upload) { $Upload = [PSCustomObject]@{ People = @(); Files = @(); Folder = '' } }
 
     $Form = New-Object System.Windows.Forms.Form
     $Form.Text = "Add Students"
-    $Form.Size = New-Object System.Drawing.Size(520, 520)
+    $Form.Size = New-Object System.Drawing.Size(520, 540)
     $Form.StartPosition = "CenterScreen"
     $Form.Font = New-Object System.Drawing.Font("Segoe UI", 11)
     $Form.MinimizeBox = $false
 
+    $UploadBtn = New-Object System.Windows.Forms.Button
+    $UploadBtn.Text = "Upload Big Boards..."
+    $UploadBtn.Location = New-Object System.Drawing.Point(20, 16)
+    $UploadBtn.Size = New-Object System.Drawing.Size(200, 40)
+    $UploadBtn.BackColor = [System.Drawing.Color]::LightSteelBlue
+    $Form.Controls.Add($UploadBtn)
+
+    $UploadNote = New-Object System.Windows.Forms.Label
+    $UploadNote.Location = New-Object System.Drawing.Point(232, 14)
+    $UploadNote.Size = New-Object System.Drawing.Size(250, 46)
+    $UploadNote.ForeColor = [System.Drawing.Color]::DimGray
+    $setNote = {
+        $boardsRead = @($Upload.Files)
+        if ($boardsRead.Count -eq 0) { $UploadNote.Text = "Pick one or more: everyone on them goes in the box below." }
+        else { $UploadNote.Text = "Read so far: $($boardsRead.Count) Big Board(s), $(@($Upload.People).Count) people. Press again for more." }
+    }
+    & $setNote
+    $Form.Controls.Add($UploadNote)
+
     $Label = New-Object System.Windows.Forms.Label
-    $Label.Text = "Paste student names, one per line, as Last, First"
-    $Label.Location = New-Object System.Drawing.Point(20, 16)
+    $Label.Text = "Or type or paste student names, one per line, as Last, First"
+    $Label.Location = New-Object System.Drawing.Point(20, 70)
     $Label.AutoSize = $true
     $Form.Controls.Add($Label)
 
     $Hint = New-Object System.Windows.Forms.Label
-    $Hint.Text = "Example:`nByrnes, Aidan`nGunn, Christopher"
-    $Hint.Location = New-Object System.Drawing.Point(20, 44)
-    $Hint.Size = New-Object System.Drawing.Size(460, 52)
+    $Hint.Text = "Example:   Byrnes, Aidan"
+    $Hint.Location = New-Object System.Drawing.Point(20, 96)
+    $Hint.Size = New-Object System.Drawing.Size(460, 24)
     $Hint.ForeColor = [System.Drawing.Color]::DimGray
     $Form.Controls.Add($Hint)
 
@@ -780,14 +1581,51 @@ function Show-RunmeAddStudentsNameDialog {
     $Box.Multiline = $true
     $Box.ScrollBars = 'Vertical'
     $Box.AcceptsReturn = $true
-    $Box.Location = New-Object System.Drawing.Point(20, 100)
-    $Box.Size = New-Object System.Drawing.Size(460, 300)
+    $Box.Location = New-Object System.Drawing.Point(20, 124)
+    $Box.Size = New-Object System.Drawing.Size(460, 296)
     $Box.Font = New-Object System.Drawing.Font("Consolas", 11)
+    $Box.Text = $Text
     $Form.Controls.Add($Box)
+
+    # Upload Big Boards: everyone on the files picked goes in the box, then what was read is shown
+    $UploadBtn.Add_Click({
+        $picker = New-Object System.Windows.Forms.OpenFileDialog
+        $picker.Title = 'Upload Big Boards: pick one or more (Ctrl or Shift for more than one)'
+        $picker.Filter = 'Excel workbooks (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|All files (*.*)|*.*'
+        $picker.Multiselect = $true
+        $picker.CheckFileExists = $true
+        $dir = [string]$Upload.Folder
+        if ($dir -eq '' -or -not (Test-Path -LiteralPath $dir)) { $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads' }
+        if (Test-Path -LiteralPath $dir) { $picker.InitialDirectory = $dir }
+        if ($picker.ShowDialog($Form) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $chosen = @($picker.FileNames)
+        if ($chosen.Count -eq 0) { return }
+        $Upload.Folder = [System.IO.Path]::GetDirectoryName([string]$chosen[0])
+
+        $Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        try {
+            $read = Read-RunmeBigBoardStudents -Paths $chosen -Students $Students -Known @($Upload.People)
+        }
+        catch {
+            $Form.Cursor = [System.Windows.Forms.Cursors]::Default
+            [void][System.Windows.Forms.MessageBox]::Show($Form, "The Big Boards could not be read: $($_.Exception.Message)", "Upload Big Boards",
+                [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            return
+        }
+        $Form.Cursor = [System.Windows.Forms.Cursors]::Default
+        $Upload.People = @($read.People)
+        $Upload.Files = @(@($Upload.Files) + @($read.Boards | Where-Object { [string]$_.Error -eq '' } | ForEach-Object { [string]$_.Path }) | Select-Object -Unique)
+        $lines = Add-RunmeBoardNameLines -Text $Box.Text -People @($read.Found)
+        $Box.Text = $lines.Text
+        & $setNote
+        $icon = if (@($read.Boards | Where-Object { [string]$_.Error -ne '' }).Count -gt 0) { [System.Windows.Forms.MessageBoxIcon]::Warning } else { [System.Windows.Forms.MessageBoxIcon]::Information }
+        [void][System.Windows.Forms.MessageBox]::Show($Form, (Format-RunmeBoardUpload -Read $read -Added @($lines.Added)), "Upload Big Boards",
+            [System.Windows.Forms.MessageBoxButtons]::OK, $icon)
+    })
 
     $AddBtn = New-Object System.Windows.Forms.Button
     $AddBtn.Text = "Next"
-    $AddBtn.Location = New-Object System.Drawing.Point(20, 420)
+    $AddBtn.Location = New-Object System.Drawing.Point(20, 440)
     $AddBtn.Size = New-Object System.Drawing.Size(160, 40)
     $AddBtn.BackColor = [System.Drawing.Color]::LightGreen
     $AddBtn.Add_Click({
@@ -799,7 +1637,7 @@ function Show-RunmeAddStudentsNameDialog {
 
     $CancelBtn = New-Object System.Windows.Forms.Button
     $CancelBtn.Text = "Cancel"
-    $CancelBtn.Location = New-Object System.Drawing.Point(320, 420)
+    $CancelBtn.Location = New-Object System.Drawing.Point(320, 440)
     $CancelBtn.Size = New-Object System.Drawing.Size(160, 40)
     $CancelBtn.Add_Click({
         $Form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
@@ -815,7 +1653,7 @@ function Show-RunmeAddStudentsNameDialog {
 function Show-RunmeCapInternationalQuestion {
     Initialize-RunmeWinForms
     $answer = [System.Windows.Forms.MessageBox]::Show(
-        "Is anyone CAP or International?`n`nYes: pick who. Their IsCAP / IsInternational columns are marked TRUE.`nNo: every pasted student is FALSE in both columns.",
+        "Is anyone CAP or International?`n`nYes: pick who. Their IsCAP / IsInternational columns are marked TRUE.`nNo: every new student is FALSE in both columns.",
         "CAP / International",
         [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
         [System.Windows.Forms.MessageBoxIcon]::Question
@@ -999,7 +1837,8 @@ function Add-RunmeStringTrackerNamesToPackage {
         $lastNamed = $r
     }
     for ($r = $startRow; $r -le $lastNamed; $r++) {
-        if ([string]::IsNullOrWhiteSpace([string]$ws.Cells[$r, $nameCol].Value)) {
+        $cell = $ws.Cells[$r, $nameCol].Value
+        if ([string]::IsNullOrWhiteSpace([string]$cell)) {
             $gapRows.Add($r)
         }
     }
@@ -1068,14 +1907,21 @@ function Get-RunmeBlankSyllabusRows {
 
 # Writes new names onto MasterData Students (same columns as the current sheet),
 # onto String Tracker!StudentName (OutputSchedule.xlsx first, then MasterData),
-# and gives each new student a blank syllabus tab in OutputSchedule. Existing
-# names are not duplicated; their IsCAP / IsInternational cells are updated
-# when -UpdateExistingFlags is set. Existing syllabus tabs are never cleared.
+# and gives each new student a syllabus tab in OutputSchedule: blank, or, for an
+# entry with Facts (their Big Board entries, from Add-RunmeBoardFacts), with their
+# progress on it (IPs spelled as -Instructors has them) and the SimDebt those
+# events add up to (counted with -SoftWeights) on the Students sheet.
+# OutputSchedule.xlsx is made when it is not there and a Big Board student needs
+# a tab. Existing names are not duplicated; their IsCAP / IsInternational cells
+# are updated when -UpdateExistingFlags is set. Existing syllabus tabs are never
+# cleared. With no String Tracker sheet anywhere, FAIS's Export adds the names.
 function Add-RunmeStudentRoster {
     param (
         [Parameter(Mandatory)] [string]$MasterDataPath,
         [string]$OutputPath,
         [array]$Entries = @(),
+        [array]$Instructors = @(),
+        $SoftWeights,
         [switch]$UpdateExistingFlags
     )
 
@@ -1087,6 +1933,9 @@ function Add-RunmeStudentRoster {
         StringTrackerAdded   = 0
         StringTrackerSheets  = @()
         SkippedTabs          = @()
+        FromBoards           = 0
+        EventsComplete       = 0
+        OutputMade           = $false
         Error                = ''
     }
 
@@ -1094,10 +1943,13 @@ function Add-RunmeStudentRoster {
         if ($null -eq $e) { continue }
         $n = ConvertTo-RunmeStudentDisplayName ([string]$e.Name)
         if ($n -eq '') { continue }
+        $facts = @()
+        if ($null -ne $e.PSObject.Properties['Facts'] -and $null -ne $e.Facts) { $facts = @($e.Facts) }
         [PSCustomObject]@{
             Name            = $n
             IsCap           = [bool](ConvertTo-RunmeBool $e.IsCap)
             IsInternational = [bool](ConvertTo-RunmeBool $e.IsInternational)
+            Facts           = $facts
         }
     })
     if ($valid.Count -eq 0) { return $result }
@@ -1115,6 +1967,30 @@ function Add-RunmeStudentRoster {
     }
 
     $blankRows = @(Get-RunmeBlankSyllabusRows -MasterDataPath $MasterDataPath)
+    $osFileExists = -not [string]::IsNullOrWhiteSpace($OutputPath) -and (Test-Path -LiteralPath $OutputPath)
+
+    # A student from a Big Board starts with their progress: a tab with each event
+    # they have an entry for complete, and the SimDebt those events add up to. Only
+    # for a tab that will be made: a name that can be a sheet name, with no filled
+    # tab of that name in OutputSchedule already (that tab is kept as it is).
+    $progressOf = @{}
+    if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
+        $ipIndex = New-RunmePersonIndex -Items @($Instructors)
+        foreach ($entry in $valid) {
+            if (@($entry.Facts).Count -eq 0 -or -not (Test-RunmeStudentSheetName $entry.Name)) { continue }
+            $made = New-RunmeBoardSyllabusRows -SyllabusRows $blankRows -Facts @($entry.Facts) -SoftWeights $SoftWeights -InstructorIndex $ipIndex
+            if ($made.Complete -gt 0) { $progressOf[$entry.Name] = $made }
+        }
+        if ($progressOf.Count -gt 0 -and $osFileExists) {
+            $tabsThere = Get-RunmeFilledSheetNames -Path $OutputPath
+            foreach ($sheet in @($progressOf.Keys)) {
+                if ($tabsThere.ContainsKey($sheet)) { $progressOf.Remove($sheet) }
+            }
+        }
+    }
+    # The new students' tabs made with their progress (name -> New-RunmeBoardSyllabusRows' result)
+    $rowsOf = @{}
+
     $addedNames = New-Object System.Collections.Generic.List[string]
     $tabNames = New-Object System.Collections.Generic.List[string]
     $skippedTabs = New-Object System.Collections.Generic.List[string]
@@ -1197,13 +2073,18 @@ function Add-RunmeStudentRoster {
                 if ($unsatFltCol -gt 0) { $ws.Cells[$r, $unsatFltCol].Value = $false }
                 if ($holdCol -gt 0) { $ws.Cells[$r, $holdCol].Value = $false }
                 if ($debtCol -gt 0) {
-                    $ws.Cells[$r, $debtCol].Value = 0
+                    $debt = 0
+                    if ($progressOf.ContainsKey($entry.Name)) { $debt = $progressOf[$entry.Name].SimDebt }
+                    $ws.Cells[$r, $debtCol].Value = $debt
                     $ws.Cells[$r, $debtCol].Style.Numberformat.Format = '0.0'
                 }
                 $existingRow[$key] = $r
                 $counts.Added++
                 $addedNames.Add($entry.Name)
-                if (Test-RunmeStudentSheetName $entry.Name) { $tabNames.Add($entry.Name) }
+                if (Test-RunmeStudentSheetName $entry.Name) {
+                    $tabNames.Add($entry.Name)
+                    if ($progressOf.ContainsKey($entry.Name)) { $rowsOf[$entry.Name] = $progressOf[$entry.Name] }
+                }
                 else { $skippedTabs.Add($entry.Name) }
             }
         }
@@ -1214,7 +2095,6 @@ function Add-RunmeStudentRoster {
         # the only workbook that has the sheet.
         $trackerNames = @($valid | ForEach-Object { $_.Name })
         $mdHasTracker = $null -ne (Get-RunmeWorksheetLoose -Workbook $package.Workbook -Name 'String Tracker')
-        $osFileExists = -not [string]::IsNullOrWhiteSpace($OutputPath) -and (Test-Path -LiteralPath $OutputPath)
         if ($mdHasTracker -and -not $osFileExists) {
             $mdTracker = Add-RunmeStringTrackerNamesToPackage -ExcelPackage $package -Names $trackerNames
             if ($mdTracker.Error) { throw "MasterData.xlsx $($mdTracker.Error)" }
@@ -1230,16 +2110,24 @@ function Add-RunmeStudentRoster {
         throw
     }
 
+    # OutputSchedule: a tab for each new student. Made when it is not there yet
+    # and a student from a Big Board needs their tab (FAIS's Export adds the rest).
     $tabsCreated = 0
-    if (-not [string]::IsNullOrWhiteSpace($OutputPath) -and (Test-Path -LiteralPath $OutputPath)) {
+    if ($osFileExists -or $rowsOf.Count -gt 0) {
         $outPkg = $null
         try {
             $outPkg = Open-ExcelPackage -Path $OutputPath -Create
             foreach ($sheet in $tabNames) {
                 $existing = $outPkg.Workbook.Worksheets[$sheet]
                 if ($null -ne $existing -and $null -ne $existing.Dimension) { continue }
-                $outPkg = $blankRows | Export-Excel -ExcelPackage $outPkg -WorksheetName $sheet -AutoSize -PassThru -ErrorAction Stop
+                $tabRows = $blankRows
+                if ($rowsOf.ContainsKey($sheet)) { $tabRows = @($rowsOf[$sheet].Rows) }
+                $outPkg = $tabRows | Export-Excel -ExcelPackage $outPkg -WorksheetName $sheet -AutoSize -PassThru -ErrorAction Stop
                 $tabsCreated++
+                if ($rowsOf.ContainsKey($sheet)) {
+                    $result.FromBoards++
+                    $result.EventsComplete += [int]$rowsOf[$sheet].Complete
+                }
             }
 
             $osTracker = Add-RunmeStringTrackerNamesToPackage -ExcelPackage $outPkg -Names $trackerNames
@@ -1251,6 +2139,7 @@ function Add-RunmeStudentRoster {
 
             Close-ExcelPackage -ExcelPackage $outPkg
             $outPkg = $null
+            $result.OutputMade = -not $osFileExists
         }
         catch {
             if ($null -ne $outPkg) { Close-ExcelPackage -ExcelPackage $outPkg -NoSave }
@@ -1258,7 +2147,7 @@ function Add-RunmeStudentRoster {
         }
     }
 
-    # OutputSchedule had no String Tracker — fall back to MasterData.
+    # OutputSchedule had no String Tracker - fall back to MasterData.
     if ($trackerHits.Count -eq 0 -and $mdHasTracker) {
         $package = $null
         try {
@@ -1277,9 +2166,7 @@ function Add-RunmeStudentRoster {
     }
 
     if ($trackerHits.Count -eq 0) {
-        $looked = @($MasterDataPath)
-        if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $looked += $OutputPath }
-        throw "No 'String Tracker' sheet was found (looked for a 'StudentName' column). Checked:`n$($looked -join "`n")"
+        Write-Host "No 'String Tracker' sheet was found in MasterData.xlsx or OutputSchedule.xlsx, so FAIS's Export adds the names." -ForegroundColor Yellow
     }
 
     $result.Added = $addedNames.ToArray()
@@ -1288,7 +2175,7 @@ function Add-RunmeStudentRoster {
     $result.MasterDataUpdated = [int]$counts.Updated
     $result.StringTrackerSheets = $trackerHits.ToArray()
     $result.SkippedTabs = $skippedTabs.ToArray()
-    Write-Host ("Students sheet: {0} added, {1} flag(s) updated. String Tracker StudentName: {2} written ({3}). {4} blank syllabus tab(s)." -f $counts.Added, $counts.Updated, $result.StringTrackerAdded, ($trackerHits -join '; '), $tabsCreated) -ForegroundColor Green
+    Write-Host ("Students sheet: {0} added, {1} flag(s) updated. String Tracker StudentName: {2} written ({3}). {4} syllabus tab(s), {5} with Big Board progress." -f $counts.Added, $counts.Updated, $result.StringTrackerAdded, ($trackerHits -join '; '), $tabsCreated, $result.FromBoards) -ForegroundColor Green
     return $result
 }
 
@@ -1318,7 +2205,7 @@ catch {
     try {
         Initialize-RunmeWinForms
         [void][System.Windows.Forms.MessageBox]::Show(
-            "ImportExcel could not be loaded, so students were not added:`n$($_.Exception.Message)`n`nCopy the ImportExcel folder next to FAIS.ps1, run this script again, then paste names.",
+            "ImportExcel could not be loaded, so students were not added:`n$($_.Exception.Message)`n`nCopy the ImportExcel folder next to FAIS.ps1, then run this script again to add students.",
             "ImportExcel missing",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -1332,28 +2219,58 @@ catch {
 # Modules\*.psm1 even if a profile already imported them.
 try {
     Initialize-RunmeWinForms
-    $text = Show-RunmeAddStudentsNameDialog
-    if ($null -eq $text) {
-        return
-    }
+    # What the names are checked against (the students MasterData has), and what a
+    # Big Board student's tab and SimDebt are made with (instructors, SoftWeights)
+    $lists = Read-RunmeMasterDataLists -MasterDataPath $masterDataPath
 
-    $parsed = ConvertTo-RunmePastedStudentNames -Text $text
-    if ($parsed.Errors.Count -gt 0) {
-        $errText = $parsed.Errors -join "`n"
-        if ($parsed.Names.Count -eq 0) {
-            [void][System.Windows.Forms.MessageBox]::Show($errText, "No valid names", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    # The names: uploaded from Big Boards and / or pasted. The window comes back,
+    # with the names, until they read as Last, First (or it is cancelled).
+    $upload = [PSCustomObject]@{ People = @(); Files = @(); Folder = '' }
+    $text = ''
+    while ($true) {
+        $text = Show-RunmeAddStudentsNameDialog -Text $text -Upload $upload -Students @($lists.Students)
+        if ($null -eq $text) {
             return
         }
-        $keep = [System.Windows.Forms.MessageBox]::Show(
-            "$errText`n`nContinue with $($parsed.Names.Count) valid name(s)?",
-            "Some lines were skipped",
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
-        )
-        if ($keep -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+        $parsed = ConvertTo-RunmePastedStudentNames -Text $text
+        $errText = $parsed.Errors -join "`n"
+        if ($parsed.Names.Count -eq 0) {
+            $msg = 'Upload a Big Board or paste at least one name as Last, First.'
+            if ($errText -ne '') { $msg = "$errText`n`n$msg" }
+            [void][System.Windows.Forms.MessageBox]::Show($msg, "No valid names", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            continue
+        }
+        if ($errText -ne '') {
+            $keep = [System.Windows.Forms.MessageBox]::Show(
+                "$errText`n`nContinue with $($parsed.Names.Count) valid name(s)? (No goes back to the names.)",
+                "Some lines were skipped",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($keep -ne [System.Windows.Forms.DialogResult]::Yes) { continue }
+        }
+        break
     }
-    if ($parsed.Names.Count -eq 0) {
-        [void][System.Windows.Forms.MessageBox]::Show("Paste at least one name as Last, First.", "No names", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+
+    # A name from a Big Board that could be a student MasterData already has
+    $names = New-Object System.Collections.Generic.List[string]
+    foreach ($n in $parsed.Names) { $names.Add([string]$n) }
+    foreach ($maybe in @(Get-RunmeBoardMaybe -Names $names.ToArray() -People @($upload.People))) {
+        $could = @($maybe.Maybe) -join ' or '
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            "$($maybe.Name) ($($maybe.Raw) on the Big Board) could be $could, who is already a student.`n`nYes: add $($maybe.Name) as a new student.`nNo: leave $($maybe.Name) out.",
+            "Already a student?",
+            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+            [System.Windows.Forms.MessageBoxIcon]::Question
+        )
+        if ($answer -eq [System.Windows.Forms.DialogResult]::Cancel) {
+            return
+        }
+        if ($answer -eq [System.Windows.Forms.DialogResult]::No) { [void]$names.Remove([string]$maybe.Name) }
+    }
+    if ($names.Count -eq 0) {
+        [void][System.Windows.Forms.MessageBox]::Show("No one was added.", "Add Students", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
         return
     }
 
@@ -1362,23 +2279,50 @@ try {
         return
     }
 
-    $entries = @(foreach ($n in $parsed.Names) {
+    $entries = @(foreach ($n in $names) {
         [PSCustomObject]@{ Name = $n; IsCap = $false; IsInternational = $false }
     })
     if ($anyone) {
-        $picked = Show-RunmeCapInternationalPicker -Entries $entries
-        if ($null -eq $picked) {
+        $checked = Show-RunmeCapInternationalPicker -Entries $entries
+        if ($null -eq $checked) {
             return
         }
-        $entries = @($picked)
+        $entries = @($checked)
+    }
+    # A student from a Big Board takes their entries on it, for their tab
+    $entries = @(Add-RunmeBoardFacts -Entries $entries -People @($upload.People))
+
+    # Excel has to let go of both workbooks before anything is written
+    foreach ($file in @($masterDataPath, $outputPath)) {
+        while (-not (Test-RunmeFileWritable $file)) {
+            $retry = [System.Windows.Forms.MessageBox]::Show(
+                "$([System.IO.Path]::GetFileName($file)) is open (Excel still has a lock on it). Close it, then press Retry.`n`nCancel: no one is added.",
+                "Close Excel",
+                [System.Windows.Forms.MessageBoxButtons]::RetryCancel,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            )
+            if ($retry -ne [System.Windows.Forms.DialogResult]::Retry) {
+                return
+            }
+        }
     }
 
-    $written = Add-RunmeStudentRoster -MasterDataPath $masterDataPath -OutputPath $outputPath -Entries $entries -UpdateExistingFlags:$anyone
+    # MasterData and OutputSchedule are written both or neither
+    $written = Invoke-RunmeWithFileBackup -Files @($masterDataPath, $outputPath) -Action {
+        Add-RunmeStudentRoster -MasterDataPath $masterDataPath -OutputPath $outputPath -Entries $entries -Instructors @($lists.Instructors) -SoftWeights $lists.SoftWeights -UpdateExistingFlags:$anyone
+    }
 
-    $skip = if ($written.SkippedTabs.Count -gt 0) { "`nTabs skipped (name cannot be an Excel sheet): $($written.SkippedTabs -join '; ')" } else { '' }
-    $trackerWhere = if ($written.StringTrackerSheets.Count -gt 0) { $written.StringTrackerSheets -join '; ' } else { 'none' }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("MasterData Students: $($written.MasterDataAdded) added, $($written.MasterDataUpdated) CAP/International flag(s) updated.")
+    if ($written.StringTrackerSheets.Count -gt 0) { $lines.Add("String Tracker StudentName: $($written.StringTrackerAdded) name(s) written ($($written.StringTrackerSheets -join '; ')).") }
+    else { $lines.Add("String Tracker: none found, so FAIS's Export adds their names.") }
+    if ($written.OutputMade) { $lines.Add("OutputSchedule.xlsx was made for their tabs (FAIS's Export adds the rest): $($written.TabsCreated) syllabus tab(s).") }
+    elseif (Test-Path -LiteralPath $outputPath) { $lines.Add("OutputSchedule: $($written.TabsCreated) syllabus tab(s) created (existing tabs were left as they were).") }
+    else { $lines.Add("There is no OutputSchedule.xlsx yet, so FAIS's Export makes their tabs.") }
+    if ($written.FromBoards -gt 0) { $lines.Add("From the Big Boards: $($written.FromBoards) tab(s) start with their progress ($($written.EventsComplete) event(s) complete, with the board's IP and date), and their SimDebt is what those events add up to.") }
+    if ($written.SkippedTabs.Count -gt 0) { $lines.Add("Tabs skipped (name cannot be an Excel sheet): $($written.SkippedTabs -join '; ')") }
     [void][System.Windows.Forms.MessageBox]::Show(
-        "MasterData Students: $($written.MasterDataAdded) added, $($written.MasterDataUpdated) CAP/International flag(s) updated.`nString Tracker StudentName: $($written.StringTrackerAdded) name(s) written ($trackerWhere).`nOutputSchedule: $($written.TabsCreated) blank syllabus tab(s) created (existing tabs were left as they were).$skip",
+        ($lines.ToArray() -join "`n"),
         "Students added",
         [System.Windows.Forms.MessageBoxButtons]::OK,
         [System.Windows.Forms.MessageBoxIcon]::Information
@@ -1388,7 +2332,7 @@ catch {
     try {
         Initialize-RunmeWinForms
         [void][System.Windows.Forms.MessageBox]::Show(
-            "The roster could not be written:`n$($_.Exception.Message)",
+            "The roster could not be written:`n$($_.Exception.Message)`n`nMasterData and OutputSchedule are as they were.",
             "Add Students failed",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error

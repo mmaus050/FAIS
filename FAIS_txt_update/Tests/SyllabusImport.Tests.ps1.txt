@@ -1,7 +1,8 @@
 # Pester 5 tests for Update Syllabi (Modules\SyllabusImport.psm1): matching names, what each
 # training file line does to an event, the plan, the update in memory, reading the flying
-# schedule and the Big Board, and saving to OutputSchedule / MasterData. The workbook parts
-# need ImportExcel and are skipped without it. Synthetic names and files only.
+# schedule and the Big Board, and saving to OutputSchedule / MasterData; and Add Students'
+# Upload Big Boards (names written Last, First, who is a student already, the progress tab).
+# The workbook parts need ImportExcel and are skipped without it. Synthetic names and files only.
 # Test syllabus sim debt: FT5 / FF5 +1 (SimStopMult), FI3 / FE3 / FN3 -0.5.
 
 BeforeDiscovery {
@@ -599,5 +600,223 @@ Describe 'Saving an update' -Skip:$script:NoExcel {
         $saved = Save-SyllabusUpdate -Targets $script:Plan.Targets -OutputPath '' -MasterDataPath '' -SoftWeights $script:SW
         $saved.Saved | Should -BeFalse
         $saved.Message | Should -Match 'was not found'
+    }
+}
+
+
+Describe 'Add Students from Big Boards (in memory)' {
+    BeforeAll {
+        # A person read off the Big Boards, as Read-BigBoardStudents has them
+        function New-TPerson {
+            param ([int]$Id, [string]$Raw, [array]$Facts = @())
+            [PSCustomObject]@{ Id = $Id; Name = (ConvertTo-LastFirstName $Raw); Raw = $Raw; Facts = $Facts; Boards = @('Board E.xlsx'); Student = $null; Maybe = @() }
+        }
+    }
+
+    BeforeEach {
+        $script:Students = @((New-TestStudent -Name 'Adams, Al B.'), (New-TestStudent -Name 'Vance'), (New-TestStudent -Name 'Quill, Cy'))
+        $script:People = @(
+            New-TPerson 0 'Al B. Adams' @(New-TFact 'Al B. Adams' 'FI3101' -At '2026-09-18 08:00' -Board)
+            New-TPerson 1 'Max Vance'
+            New-TPerson 2 'Lou K. Vance' @(New-TFact 'Lou K. Vance' 'FI3101' -At '2026-09-20 07:00' -Board)
+            New-TPerson 3 'Zoe Zed' @(New-TFact 'Zoe Zed' 'FI3101' -At '2026-09-19 08:00' -IP 'Lee, Ann' -Board)
+        )
+        [void](Resolve-BigBoardPeople -People $script:People -Students $script:Students)
+    }
+
+    It 'writes <Name> as <Want>' -ForEach @(
+        @{ Name = 'Casey B. Quill'; Want = 'Quill, Casey B.' }
+        @{ Name = 'Al B. Adams'; Want = 'Adams, Al B.' }
+        @{ Name = '2d Lt Ana M. Vega Ortiz'; Want = 'Vega Ortiz, Ana M.' }
+        @{ Name = 'Ana De La Cruz'; Want = 'De La Cruz, Ana' }
+        @{ Name = 'Jan Van Der Berg'; Want = 'Van Der Berg, Jan' }
+        @{ Name = 'Dee Diaz-Ortega'; Want = 'Diaz-Ortega, Dee' }
+        @{ Name = 'Capt Cy Quill Jr.'; Want = 'Quill, Cy Jr.' }
+        @{ Name = 'Quill Jr., Cy'; Want = 'Quill, Cy Jr.' }
+        @{ Name = 'QUILL, CASEY [2d Lt]'; Want = 'Quill, Casey' }
+        @{ Name = 'DE LA CRUZ, ANA'; Want = 'De La Cruz, Ana' }
+        @{ Name = 'Quill'; Want = 'Quill' }
+        # Too long for a sheet name (31): middle names to initials, then just the first name
+        @{ Name = 'Christopher Alexander Montgomery'; Want = 'Montgomery, Christopher A.' }
+        @{ Name = 'Maximiliano Alessandro Bartholomew Featherstonehaugh'; Want = 'Featherstonehaugh, Maximiliano' }
+        @{ Name = '  '; Want = '' }
+    ) {
+        ConvertTo-LastFirstName $Name | Should -BeExactly $Want
+    }
+
+    It 'a new student''s tab starts with their Big Board progress: the latest entry per event, IPs as FAIS spells them' {
+        $blank = @(foreach ($m in New-TestSyllabus) { ConvertTo-SyllabusTabRow $m })
+        $facts = @(
+            New-TFact 'Zoe Zed' 'BA101' -At '2026-07-24 15:00' -IP 'Instructor, Ivy' -Board
+            New-TFact 'Zoe Zed' 'FI3101' -At '2026-09-18 08:00' -IP 'PARR, PAT Q.' -Board
+            New-TFact 'Zoe Zed' 'FE3102' -IP 'Ann Lee' -Board
+            New-TFact 'Zoe Zed' 'FT5001' -At '2026-09-22 09:13' -IP 'Jones, Bob' -Board
+            New-TFact 'Zoe Q. Zed' 'FT5001' -At '2026-09-20 09:00' -IP 'Lee, Ann' -Board
+            New-TFact 'Zoe Q. Zed' 'FT5102' -At '2026-09-24 08:00' -IP 'Lee, Ann' -Board
+            New-TFact 'Zoe Zed' 'FT5103' -Board
+        )
+        $r = New-BigBoardSyllabusRows -SyllabusRows $blank -Facts $facts -Instructors (New-TestInstructors) -SoftWeights $script:SW
+        $r.Complete | Should -Be 4
+        $r.SimDebt | Should -Be 1 -Because 'FI3101 and FE3102 take off 0.5 each, FT5001 and FT5102 add 1 each'
+        @($r.Rows | Where-Object { $_.IsComplete } | ForEach-Object { "$($_.Mission)|$($_.Instructor)|$($_.ETD)" }) | Should -Be @(
+            'FI3101|PARR, PAT Q.|2026-09-18 08:00:00'
+            'FE3102|Lee, Ann|'
+            'FT5001|Jones, Bob|2026-09-22 09:13:00'
+            'FT5102|Lee, Ann|2026-09-24 08:00:00'
+        ) -Because 'BA101 is not in the syllabus, and FT5103 has no entry'
+        @($r.Rows | ForEach-Object { $_.Mission }) | Should -Be @($blank | ForEach-Object { $_.Mission })
+        @($blank | Where-Object { $_.IsComplete }).Count | Should -Be 0 -Because 'the blank tab is not changed'
+        (New-BigBoardSyllabusRows -SyllabusRows $blank -Facts $facts -Instructors (New-TestInstructors)).SimDebt | Should -Be 0 -Because 'no SoftWeights, no SimDebt'
+    }
+
+    It 'knows the people who are students FAIS has, and the names that could be one' {
+        $script:People[0].Student.Name | Should -BeExactly 'Adams, Al B.'
+        @($script:People[0].Maybe).Count | Should -Be 0
+        foreach ($p in @($script:People[1], $script:People[2])) {
+            $p.Student | Should -BeNullOrEmpty
+            @($p.Maybe) | Should -Be @('Vance') -Because 'FAIS knows Vance by last name only, and two people on the boards are called Vance'
+        }
+        $script:People[3].Student | Should -BeNullOrEmpty
+        @($script:People[3].Maybe).Count | Should -Be 0
+    }
+
+    It 'asks at Next about the names in the box that could be a student FAIS has' {
+        $ask = @(Get-BigBoardMaybe -Names @('Byrnes, Aidan', 'Vance, Lou K.', 'Zed, Zoe', ' Vance, Max ') -People $script:People)
+        @($ask | ForEach-Object { "$($_.Name)|$($_.Raw)|$(@($_.Maybe) -join ';')" }) | Should -Be @('Vance, Lou K.|Lou K. Vance|Vance', 'Vance, Max|Max Vance|Vance')
+        @(Get-BigBoardMaybe -Names @('Vance, Maxwell') -People $script:People).Count | Should -Be 0 -Because 'a name changed in the box is not asked about'
+    }
+
+    It 'Upload Big Boards puts the new people in the box, written Last, First, under what is typed there' {
+        $r = Add-BigBoardNameLines -Text "Byrnes, Aidan`r`n`r`nvance, max  " -People $script:People
+        $r.Text | Should -BeExactly "Byrnes, Aidan`r`nvance, max`r`nVance, Lou K.`r`nZed, Zoe"
+        @($r.Added) | Should -Be @('Vance, Lou K.', 'Zed, Zoe') -Because 'Adams is a student FAIS has, and Vance, Max is in the box already (capital letters aside)'
+        @((Add-BigBoardNameLines -Text $r.Text -People $script:People).Added).Count | Should -Be 0
+    }
+
+    It 'gives each new student their entries from the boards, found by name; a typed name gets none' {
+        $entries = @(
+            [PSCustomObject]@{ Name = 'Zed, Zoe'; IsCap = 'TRUE'; IsInternational = $false }
+            [PSCustomObject]@{ Name = 'Vance, Lou'; IsCap = $false; IsInternational = 'Yes' }
+            [PSCustomObject]@{ Name = 'Byrnes, Aidan'; IsCap = $false; IsInternational = $false }
+            [PSCustomObject]@{ Name = 'Vance'; IsCap = $false; IsInternational = $false }
+        )
+        $r = @(Add-BigBoardFacts -Entries $entries -People $script:People)
+        @($r | ForEach-Object { "$($_.Name)|$($_.IsCap)|$($_.IsInternational)|$(@($_.Facts | ForEach-Object { $_.Student }) -join ';')" }) | Should -Be @(
+            'Zed, Zoe|True|False|Zoe Zed'
+            'Vance, Lou|False|True|Lou K. Vance'
+            'Byrnes, Aidan|False|False|'
+            'Vance|False|False|'
+        ) -Because 'Vance, Lou is Lou K. Vance with the initial taken out; Vance could be either Vance'
+        $entries[0].IsCap | Should -BeExactly 'TRUE' -Because 'the entries are not changed'
+    }
+
+    It 'the upload message lists each file, the names put in the box, the students left out and the names asked about at Next' {
+        $read = [PSCustomObject]@{
+            Boards = @(
+                [PSCustomObject]@{ Path = 'E'; File = 'Board E.xlsx'; Title = 'Big Board (E FLT)'; Count = 3; Error = '' }
+                [PSCustomObject]@{ Path = 'F'; File = 'Board F.xlsx'; Title = ''; Count = 2; Error = '' }
+                [PSCustomObject]@{ Path = 'O'; File = 'Other.xlsx'; Title = ''; Count = 0; Error = 'Other.xlsx is not a Big Board.' }
+            )
+            People = $script:People
+            Found = $script:People
+        }
+        @((Format-BigBoardUpload -Read $read -Added @('Vance, Lou K.', 'Zed, Zoe')) -split "`n") | Should -Be @(
+            'Board E.xlsx: 3 student(s) - Big Board (E FLT)'
+            'Board F.xlsx: 2 student(s)'
+            'Other.xlsx is not a Big Board.'
+            ''
+            '2 name(s) went in the box, written Last, First: check them, then press Next.'
+            'Already students, so left out (1): Adams, Al B.'
+            'Could be a student FAIS has, so you are asked at Next (2): Vance, Max (could be Vance); Vance, Lou K. (could be Vance)'
+        )
+        Format-BigBoardUpload -Read $read | Should -Match 'No new names went in the box\.'
+    }
+}
+
+
+Describe 'Upload Big Boards (reading the files)' -Skip:$script:NoExcel {
+    BeforeAll {
+        $script:Students = @((New-TestStudent -Name 'Adams, Al B.'), (New-TestStudent -Name 'Vance'), (New-TestStudent -Name 'Quill, Cy'))
+        # Two boards (each event over a date and an IP column) with Zoe Zed on both, and a third read later
+        $script:BoardE = New-TBook 'Board E.xlsx' ([ordered]@{ 'Big Board' = @(
+                    , @('Scheduling Aid for Organization E FLT')
+                    , @('Student Name', 'Track', 'FI3101', $null, 'FT5001', $null, 'FT5102')
+                    , @('Al B. Adams', 'Default', '09-18-2026-0800', 'PARR, PAT Q.', '09-22-2026-0913', 'Jones, Bob', $null)
+                    , @('Zoe Zed', 'Default', '09-19-2026-0800', 'Lee, Ann', $null, $null, $null)
+                    , @('Max Vance', 'Default', $null, $null, $null, $null, $null)
+                    , @('For Sale', 'Default', $null, $null, $null, $null, $null)
+                ) })
+        $script:BoardF = New-TBook 'Board F.xlsx' ([ordered]@{ 'Big Board' = @(
+                    , @('Scheduling Aid for Organization F FLT')
+                    , @('Student Name', 'FI3101', $null, 'FT5001', $null, 'FT5102')
+                    , @('Zoe Q. Zed', $null, $null, '09-25-2026-1000', 'Bob Jones', $null)
+                    , @('Lou K. Vance', '09-20-2026-0700', $null, $null, $null, $null)
+                ) })
+        $script:BoardG = New-TBook 'Board G.xlsx' ([ordered]@{ 'Big Board' = @(
+                    , @('Student Name', 'FI3101', $null, 'FT5001', $null, 'FT5102')
+                    , @('Lou Vance', $null, $null, '09-26-2026-0900', 'Lee, Ann', $null)
+                    , @('Kim Park', $null, $null, $null, $null, $null)
+                ) })
+        $script:Other = New-TBook 'Other.xlsx' @{ Students = @(@('SPKey', 'SPName', 'IsCap'), @(1, 'Adams, Al', 'FALSE')) }
+        $script:Flying = New-TBook 'Flying.xlsx' @{ 'Flying (21-Sep-2026)' = @(
+                , @('Student', 'Mission', 'Instructor', 'ETD', 'Line Status')
+                , @('Adams, Al B. [2d Lt]', 'FT5001', 'Jones, Bob [Maj]', '0700', 'CM')
+            ) }
+    }
+
+    It 'reads everyone on the boards once, written Last, First, with their entries from every board' {
+        $r = Read-BigBoardStudents -Paths @($script:BoardE, $script:BoardF) -Students $script:Students
+        @($r.Boards | ForEach-Object { "$($_.File)|$($_.Count)|$($_.Title)|$($_.Error)" }) | Should -Be @(
+            'Board E.xlsx|3|Big Board (Scheduling Aid for Organization E FLT)|'
+            'Board F.xlsx|2|Big Board (Scheduling Aid for Organization F FLT)|'
+        )
+        @($r.People | ForEach-Object { "$($_.Name)|$($_.Raw)|$(@($_.Boards) -join ';')" }) | Should -Be @(
+            'Adams, Al B.|Al B. Adams|Board E.xlsx'
+            'Zed, Zoe|Zoe Zed|Board E.xlsx;Board F.xlsx'
+            'Vance, Max|Max Vance|Board E.xlsx'
+            'Vance, Lou K.|Lou K. Vance|Board F.xlsx'
+        ) -Because 'Zoe Q. Zed on Board F is Zoe Zed (the first name agrees), but Lou K. Vance is not Max Vance'
+        @($r.Found).Count | Should -Be 4
+        $zoe = $r.People[1]
+        @($zoe.Facts).Count | Should -Be 6
+        @($zoe.Facts | Where-Object { $_.Complete } | ForEach-Object { "$($_.Mission)|$($_.Instructor)|$($_.ETD.ToString('yyyy-MM-dd HHmm'))" }) | Should -Be @(
+            'FI3101|Lee, Ann|2026-09-19 0800'
+            'FT5001|Bob Jones|2026-09-25 1000'
+        )
+        $r.People[0].Student.Name | Should -BeExactly 'Adams, Al B.'
+        @($r.People[2].Maybe) | Should -Be @('Vance')
+        @($r.People[3].Maybe) | Should -Be @('Vance')
+
+        # What Add Students does with them: the box, and Zoe's tab
+        (Add-BigBoardNameLines -People $r.People).Text | Should -BeExactly "Zed, Zoe`r`nVance, Max`r`nVance, Lou K."
+        $tab = New-BigBoardSyllabusRows -SyllabusRows @(foreach ($m in New-TestSyllabus) { ConvertTo-SyllabusTabRow $m }) -Facts $zoe.Facts -Instructors (New-TestInstructors) -SoftWeights $script:SW
+        @($tab.Rows | Where-Object { $_.IsComplete } | ForEach-Object { "$($_.Mission)|$($_.Instructor)|$($_.ETD)" }) | Should -Be @(
+            'FI3101|Lee, Ann|2026-09-19 08:00:00'
+            'FT5001|Jones, Bob|2026-09-25 10:00:00'
+        )
+        $tab.SimDebt | Should -Be 0.5
+    }
+
+    It 'adds no one from a file that is not a Big Board, and says why' {
+        $missing = Join-Path $TestDrive 'Missing.xlsx'
+        $r = Read-BigBoardStudents -Paths @($script:Other, $script:Flying, $missing) -Students $script:Students
+        @($r.People).Count | Should -Be 0
+        @($r.Boards | ForEach-Object { $_.Error }) | Should -Be @(
+            'Other.xlsx is not a Big Board (a Student Name column followed by the events), so no one was added from it.'
+            'Flying.xlsx is a flying schedule, not a Big Board: it lists the whole wing, so no one was added from it.'
+            "$missing was not found."
+        )
+        Format-BigBoardUpload -Read $r | Should -Match 'No new names went in the box\.'
+    }
+
+    It 'a board uploaded later adds to the people read before' {
+        $first = Read-BigBoardStudents -Paths @($script:BoardE, $script:BoardF) -Students $script:Students
+        $r = Read-BigBoardStudents -Paths @($script:BoardG) -Students $script:Students -Known $first.People
+        @($r.Boards).Count | Should -Be 1
+        $r.Boards[0].Title | Should -BeExactly 'Big Board' -Because 'Board G has no title above its headings'
+        @($r.People | ForEach-Object { $_.Name }) | Should -Be @('Adams, Al B.', 'Zed, Zoe', 'Vance, Max', 'Vance, Lou K.', 'Park, Kim')
+        @($r.Found | ForEach-Object { $_.Name }) | Should -Be @('Vance, Lou K.', 'Park, Kim')
+        @($r.People[3].Boards) | Should -Be @('Board F.xlsx', 'Board G.xlsx')
+        @($r.People[3].Facts | Where-Object { $_.Complete } | ForEach-Object { $_.Mission }) | Should -Be @('FI3101', 'FT5001')
     }
 }

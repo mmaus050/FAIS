@@ -740,10 +740,12 @@ scheduled.</td>
 </tr>
 <tr class="odd">
 <td><strong>Add Students</strong></td>
-<td>Paste the names of students new to the pipeline, then say who is CAP
-or International (§11a).</td>
+<td>Upload the Big Boards of students new to the pipeline (several at
+once) and / or paste their names, then say who is CAP or International
+(§11a).</td>
 <td>A row on MasterData’s <strong>Students</strong> sheet, their name on
-the String Tracker and a blank syllabus tab in OutputSchedule.</td>
+the String Tracker and a syllabus tab in OutputSchedule: blank, or with
+their Big Board progress.</td>
 </tr>
 <tr class="even">
 <td><strong>Open Puck Board</strong></td>
@@ -1313,18 +1315,41 @@ A 1000 line conflicts with any absence touching 0830–1230.</p>
 <p>FAIS runs for months and new students join the pipeline. <strong>Add
 Students</strong> (Pre-Run menu, and the board’s toolbar and File menu)
 adds them without leaving FAIS. The pop-ups are the same as <strong>Add
-Students</strong> in <code>RUNME.ps1</code>.</p>
+Students</strong> in <code>RUNME.ps1</code>. A whole class can come in
+at once from its Big Boards, a few names can be typed, or both.</p>
 <ol type="1">
+<li><strong>Upload Big Boards…</strong> and / or <strong>paste the
+names</strong>, then check the names in the box (change or take out any)
+and press <strong>Next</strong>.
+<ul>
+<li><strong>Upload Big Boards…</strong> reads one or more Big Boards at
+once (Ctrl or Shift in the file picker; press it again for more), each
+the way Update Syllabi reads a Big Board (§10). Everyone on them goes in
+the box once, written <code>Last, First</code>:
+<code>Casey B. Quill</code> is <code>Quill, Casey B.</code>,
+<code>2d Lt Ana M. Vega Ortiz</code> is <code>Vega Ortiz, Ana M.</code>,
+<code>Ana De La Cruz</code> is <code>De La Cruz, Ana</code>, and a name
+too long for a sheet name (31 characters) has its middle names cut to
+initials. A person on two boards is one person (the same name, or first
+names that agree: <code>Casey Quill</code> and
+<code>Casey B. Quill</code>). Students FAIS already has are left out. A
+message lists each file and how many students it has, and says why a
+file added no one (it is not a Big Board; a flying schedule lists the
+whole wing, so it never adds students).</li>
 <li><strong>Paste the names</strong>, one per line, as
 <code>Last, First</code>. A rank in brackets is left off
 (<code>Gunn, Christopher [2d Lt]</code>).</li>
+</ul></li>
 <li>FAIS lists the lines it left out: not <code>Last, First</code>, a
 name listed twice, or a student it already has (capital letters aside).
 <strong>No</strong> goes back to the names.</li>
 <li>A name that looks like a student FAIS has, spelled another way
 (<code>Quill, Casey B.</code> and <code>Quill, Casey</code>, matched
-like Update Syllabi), is asked about: <strong>Yes</strong> adds a new
-student, <strong>No</strong> leaves them out.</li>
+like Update Syllabi), or a name from a Big Board that could be one (FAIS
+knows a student only as <code>Vance</code> and the boards have two
+Vances, or the name fits two students), is asked about:
+<strong>Yes</strong> adds a new student, <strong>No</strong> leaves them
+out.</li>
 <li><strong>Is anyone CAP or International?</strong>
 <strong>Yes</strong> shows a CAP and an International box for each;
 <strong>No</strong> makes everyone FALSE.</li>
@@ -1348,16 +1373,24 @@ student, <strong>No</strong> leaves them out.</li>
 <td>A row for each under the last student: the next <code>SPKey</code>,
 <code>SPName</code>, <code>IsCAP</code>, <code>IsInternational</code>,
 <code>Priority</code> 1, <code>UnsatSim</code> /
-<code>UnsatFlight</code> / <code>OnHold</code> FALSE,
-<code>SimDebt</code> 0. <code>DiscontinuityScore</code> is left blank
-(FAIS counts it, §16). A name already there is left as it is.</td>
+<code>UnsatFlight</code> / <code>OnHold</code> FALSE, and
+<code>SimDebt</code>: 0, or for a student from a Big Board what their
+completed events add up to, each counted as it moves SimDebt when it is
+flown (flights +SimStopMult, transition and formation sims minus their
+ratio, §16). <code>DiscontinuityScore</code> is left blank (FAIS counts
+it, §16). A name already there is left as it is.</td>
 </tr>
 <tr class="even">
 <td>OutputSchedule: the student’s tab</td>
-<td>A blank syllabus tab (MasterData’s Syllabus sheet, nothing
-complete). A tab already there for that name is kept, so a student
-coming back keeps their progress. With no OutputSchedule yet, Export
-makes the tabs.</td>
+<td>A syllabus tab from MasterData’s Syllabus sheet. Blank for a typed
+name. For a student from a Big Board, each syllabus event a board has an
+entry for is complete, with the entry’s IP (as the Instructors sheet
+spells it) and its date as the ETD; with entries on two boards, the
+latest. Big Board columns that aren’t in the syllabus (academics) are
+ignored. A tab already there for that name is kept, so a student coming
+back keeps their progress. With no OutputSchedule yet, Export makes the
+tabs, unless a student from a Big Board needs one: OutputSchedule is
+then made for the new students’ tabs (Export adds the rest).</td>
 </tr>
 <tr class="odd">
 <td><strong>String Tracker</strong></td>
@@ -2593,8 +2626,11 @@ kept.</li>
 <code>Save-StudentAbsences</code>.</li>
 <li>Add Students: <code>Get-BlankSyllabusRows</code> (a new student’s
 tab), <code>Add-MasterDataStudents</code> (Students rows, tabs, String
-Tracker via <code>Add-StringTrackerNames</code>),
-<code>Save-NewStudents</code> (both files or neither).</li>
+Tracker via <code>Add-StringTrackerNames</code>; a student from a Big
+Board brings their own tab rows and SimDebt, and OutputSchedule is made
+for them when there is none), <code>Save-NewStudents</code> (both files
+or neither; a Big Board student’s tab comes from
+<code>New-BigBoardSyllabusRows</code>).</li>
 <li><code>Export-AtisWorkbook</code>,
 <code>Export-DailyScheduleSheets</code> (optional Teams copy).</li>
 <li><code>Invoke-WithFileBackup</code>: copies every target file to
@@ -2612,7 +2648,17 @@ id="syllabusimportpsm1-update-syllabi"><code>SyllabusImport.psm1</code>
 <code>New-PersonIndex</code>, <code>Find-PersonMatch</code>), builds a
 plan (<code>Get-SyllabusUpdatePlan</code>), shows it
 (<code>Format-SyllabusUpdateSummary</code>) and saves it
-(<code>Save-SyllabusUpdate</code>) (§10).</p>
+(<code>Save-SyllabusUpdate</code>) (§10). Add Students’ <strong>Upload
+Big Boards</strong> (§11a) reads and matches the same way:
+<code>Read-BigBoardStudents</code> (everyone on the boards once, written
+Last, First by <code>ConvertTo-LastFirstName</code>),
+<code>Resolve-BigBoardPeople</code> and <code>Get-BigBoardMaybe</code>
+(who is a student already, or could be),
+<code>Add-BigBoardNameLines</code> and
+<code>Format-BigBoardUpload</code> (the names box and the message),
+<code>Add-BigBoardFacts</code> (each new student’s board entries) and
+<code>New-BigBoardSyllabusRows</code> (their tab with their progress,
+and its SimDebt).</p>
 <h3 id="prerunmenupsm1-pop-ups"><code>PreRunMenu.psm1</code>
 (pop-ups)</h3>
 <p>WinForms menus: <code>Show-PreRunMenu</code>,
@@ -2622,8 +2668,8 @@ then <code>Process-HookedEvents</code>,
 <code>Update-StudentHoldStatus</code>, <code>Save-PreRunChanges</code>.
 <code>Invoke-PreRunMenu</code> loops until Open Puck Board or Exit (§5).
 Add Students (§11a): <code>Show-AddStudentsDialogs</code> (RUNME’s
-pop-ups: <code>Show-AddStudentsNameDialog</code>,
-<code>Show-CapInternationalQuestion</code>,
+pop-ups: <code>Show-AddStudentsNameDialog</code> with <strong>Upload Big
+Boards</strong>, <code>Show-CapInternationalQuestion</code>,
 <code>Show-CapInternationalPicker</code>), <code>Add-FaisStudents</code>
 (saves, then builds the students), <code>Invoke-FaisAddStudents</code>.
 The board’s button uses them too (<code>Invoke-PBAddStudents</code>,
@@ -3079,9 +3125,11 @@ DiscontinuityScore</td>
 </tr>
 <tr class="even">
 <td>Add Students</td>
-<td></td>
-<td>MasterData: Students, String Tracker (when OutputSchedule has none).
-OutputSchedule: a blank tab per new student, String Tracker</td>
+<td>The Big Boards uploaded, if any</td>
+<td>MasterData: Students (SimDebt from Big Board progress), String
+Tracker (when OutputSchedule has none). OutputSchedule (made when a Big
+Board student needs a tab and there is none): a tab per new student,
+blank or with their Big Board progress, String Tracker</td>
 </tr>
 <tr class="odd">
 <td>Export</td>
@@ -3626,7 +3674,7 @@ refresh <code>FAIS_txt_update\</code> with the changed files as
 </tr>
 <tr class="even">
 <td><code>Modules\SyllabusImport.psm1</code></td>
-<td>Update Syllabi</td>
+<td>Update Syllabi, and Add Students’ Upload Big Boards</td>
 </tr>
 <tr class="odd">
 <td><code>Modules\PreRunMenu.psm1</code></td>

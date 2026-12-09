@@ -5,7 +5,8 @@
 
 BeforeDiscovery {
                 $script:Root = Split-Path $PSScriptRoot -Parent
-                $script:SourceFiles = @(Get-ChildItem -Path (Join-Path $script:Root 'Modules') -Filter '*.psm1') + @(Get-Item (Join-Path $script:Root 'FAIS.ps1')) |
+                # RUNME.ps1 too: it runs on its own (no modules), so these checks are all that test it
+                $script:SourceFiles = @(Get-ChildItem -Path (Join-Path $script:Root 'Modules') -Filter '*.psm1') + @(Get-Item (Join-Path $script:Root 'FAIS.ps1')) + @(Get-Item (Join-Path $script:Root 'RUNME.ps1')) |
                                 Where-Object { $_ } | ForEach-Object { @{ Name = $_.Name; Path = $_.FullName } }
 }
 

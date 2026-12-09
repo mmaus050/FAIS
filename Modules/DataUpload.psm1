@@ -7,7 +7,8 @@
 # Update-MasterDataStudents / Get-UnsatFlagUpdates
 # Update-StringTracker (MasterData's String Tracker sheet)
 # Add-MasterDataAbsences / Get-PendingStudentAbsences / Save-StudentAbsences (Add Student Absence)
-# Get-BlankSyllabusRows / Get-FaisWorksheetLoose / Add-StringTrackerNames / Add-MasterDataStudents / Save-NewStudents (Add Students)
+# Get-BlankSyllabusRows / Get-FaisWorksheetLoose / Add-StringTrackerNames / Add-MasterDataStudents / Save-NewStudents (Add Students;
+#   a student from a Big Board starts with their progress: SyllabusImport's New-BigBoardSyllabusRows)
 # Export-AtisWorkbook (ATIS.xlsx, one tab per day)
 # Export-DailyScheduleSheets (Teams) / Get-DaySheetName
 # Invoke-WithFileBackup / Export-FaisOutput
@@ -714,8 +715,9 @@ function Save-StudentAbsences {
 
 # ==========================================
 # ADD STUDENTS: new students go on MasterData's Students sheet and the String Tracker, and each
-# gets a blank syllabus tab in OutputSchedule: the same as RUNME.ps1's Add Students (RUNME keeps
-# its own copy of this so it runs without the modules).
+# gets a syllabus tab in OutputSchedule (blank, or with their progress when they came from a Big
+# Board): the same as RUNME.ps1's Add Students (RUNME keeps its own copy of this so it runs
+# without the modules).
 # ==========================================
 
 # The MasterData Syllabus sheet as a new student's tab: every event not complete, no IP or ETD,
@@ -818,18 +820,24 @@ function Add-StringTrackerNames {
 }
 
 # Puts new students on MasterData's Students sheet, under the last name there: the next SPKey,
-# SPName, IsCAP, IsInternational, Priority 1, UnsatSim / UnsatFlight / OnHold FALSE and SimDebt 0,
+# SPName, IsCAP, IsInternational, Priority 1, UnsatSim / UnsatFlight / OnHold FALSE and SimDebt,
 # each in the column with that heading in row 1 when the sheet has it (SPName, IsCAP and
 # IsInternational must be there). DiscontinuityScore is left blank: FAIS counts it. A name already
 # on the sheet (capital letters aside) is left as it is.
 # The new names also go in the String Tracker's StudentName column: OutputSchedule's sheet when it
 # has one, else MasterData's (none: Export makes MasterData's), as RUNME does. Each new student
-# gets a tab in OutputSchedule with -SyllabusRows (Get-BlankSyllabusRows); a tab already there with
-# something on it is kept as it is, and with no OutputSchedule yet Export makes the tabs.
-#   -Entries: {Name; IsCap; IsInternational}
-# Returns {Added ({Name; ID; IsCap; IsInternational}); Skipped (names already on the sheet);
-#          SheetCount (students on the sheet now); TabsCreated; TabsKept (names whose tab was
-#          already there); TabsSkipped (names that can't be a sheet name); TrackerSheet ('' for none)}
+# gets a tab in OutputSchedule: their own Rows when they have them (a student from a Big Board,
+# with their progress: New-BigBoardSyllabusRows), else -SyllabusRows (Get-BlankSyllabusRows). A tab
+# already there with something on it is kept as it is. With no OutputSchedule yet Export makes the
+# tabs, unless a new student has Rows: then OutputSchedule is made at -OutputPath for the new
+# students' tabs, as only a tab can keep that progress. SimDebt is the student's SimDebt when their
+# Rows went on their tab, else 0.
+#   -Entries: {Name; IsCap; IsInternational}, and from a Big Board also Rows and SimDebt
+# Returns {Added ({Name; ID; IsCap; IsInternational; SimDebt; Complete (events complete on the tab
+#          made from their Rows, else 0)}); Skipped (names already on the sheet); SheetCount
+#          (students on the sheet now); TabsCreated; TabsKept (names whose tab was already there);
+#          TabsSkipped (names that can't be a sheet name); TrackerSheet ('' for none);
+#          OutputMade (OutputSchedule was made)}
 # Throws when a file can't be written.
 function Add-MasterDataStudents {
                 param (
@@ -846,7 +854,12 @@ function Add-MasterDataStudents {
                 $tabsSkipped = New-Object System.Collections.Generic.List[string]
                 $tabsCreated = 0
                 $trackerSheet = ''
+                $outputMade = $false
                 $hasOutput = (-not [string]::IsNullOrWhiteSpace($OutputPath)) -and (Test-Path -LiteralPath $OutputPath)
+                # A new student's own tab rows and SimDebt (from a Big Board), and their row on the sheet, by name
+                $rowsOf = @{}
+                $debtOf = @{}
+                $sheetRowOf = @{}
 
                 $package = $null
                 $outPackage = $null
@@ -907,22 +920,45 @@ function Add-MasterDataStudents {
                                                 }
                                                 if ($col.ContainsKey('SimDebt')) { $ws.Cells[$row, $col['SimDebt']].Value = 0 }
                                                 $have[$name.ToLowerInvariant()] = $true
-                                                $added.Add([PSCustomObject]@{ Name = $name; ID = $key; IsCap = $isCap; IsInternational = $isIntl })
+                                                $added.Add([PSCustomObject]@{ Name = $name; ID = $key; IsCap = $isCap; IsInternational = $isIntl; SimDebt = 0; Complete = 0 })
+                                                # Their progress needs their tab, so a name that can't be a sheet name starts blank
+                                                $ownRows = @(Get-OptionalProperty $e 'Rows' @())
+                                                if ($ownRows.Count -gt 0 -and $name.Length -le 31 -and $name -notmatch '[\[\]\*\?/\\:]') {
+                                                                $rowsOf[$name] = $ownRows
+                                                                $debtOf[$name] = [math]::Round([double](Get-OptionalProperty $e 'SimDebt' 0), 4)
+                                                }
+                                                $sheetRowOf[$name] = $row
                                                 $row++
                                 }
 
                                 $names = [string[]]@($added | ForEach-Object { $_.Name })
                                 if ($added.Count -gt 0) {
-                                                # A tab for each new student, and the String Tracker: OutputSchedule's when it has one
-                                                if ($hasOutput) {
-                                                                $outPackage = Open-ExcelPackage -Path $OutputPath
-                                                                foreach ($sheet in $names) {
+                                                # A tab for each new student, and the String Tracker: OutputSchedule's when it has one.
+                                                # With no OutputSchedule yet, progress from a Big Board is kept by making it.
+                                                if ($hasOutput) { $outPackage = Open-ExcelPackage -Path $OutputPath }
+                                                elseif ($rowsOf.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($OutputPath)) {
+                                                                $outPackage = Open-ExcelPackage -Path $OutputPath -Create
+                                                                $outputMade = $true
+                                                }
+                                                if ($null -ne $outPackage) {
+                                                                foreach ($a in $added) {
+                                                                                $sheet = [string]$a.Name
                                                                                 if ($sheet.Length -gt 31 -or $sheet -match '[\[\]\*\?/\\:]') { $tabsSkipped.Add($sheet); continue }
                                                                                 $tab = $outPackage.Workbook.Worksheets[$sheet]
                                                                                 if ($null -ne $tab -and $null -ne $tab.Dimension) { $tabsKept.Add($sheet); continue }
-                                                                                if ($SyllabusRows.Count -eq 0) { continue }
-                                                                                $outPackage = $SyllabusRows | Export-Excel -ExcelPackage $outPackage -WorksheetName $sheet -AutoSize -PassThru -ErrorAction Stop
+                                                                                $own = $rowsOf.ContainsKey($sheet)
+                                                                                $tabRows = if ($own) { $rowsOf[$sheet] } else { $SyllabusRows }
+                                                                                if (@($tabRows).Count -eq 0) { continue }
+                                                                                $outPackage = $tabRows | Export-Excel -ExcelPackage $outPackage -WorksheetName $sheet -AutoSize -PassThru -ErrorAction Stop
                                                                                 $tabsCreated++
+                                                                                if (-not $own) { continue }
+                                                                                # Their progress is on their tab, so their SimDebt goes with it
+                                                                                $a.Complete = @($tabRows | Where-Object { ConvertTo-FaisBool $_.IsComplete }).Count
+                                                                                $a.SimDebt = $debtOf[$sheet]
+                                                                                if ($col.ContainsKey('SimDebt')) {
+                                                                                                $debtRow = $sheetRowOf[$sheet]
+                                                                                                $ws.Cells[$debtRow, $col['SimDebt']].Value = $debtOf[$sheet]
+                                                                                }
                                                                 }
                                                                 $tracker = Get-FaisWorksheetLoose -Workbook $outPackage.Workbook -Name 'String Tracker'
                                                                 if ($null -ne $tracker -and (Add-StringTrackerNames -Worksheet $tracker -Names $names) -ge 0) { $trackerSheet = "OutputSchedule's $($tracker.Name)" }
@@ -941,7 +977,7 @@ function Add-MasterDataStudents {
                                 if ($added.Count -gt 0) { Close-ExcelPackage -ExcelPackage $package }
                                 else { Close-ExcelPackage -ExcelPackage $package -NoSave }
                                 $package = $null
-                                Write-Host ("MasterData updated: {0} student(s) added to the Students sheet, {1} blank syllabus tab(s) made." -f $added.Count, $tabsCreated) -ForegroundColor Green
+                                Write-Host ("MasterData updated: {0} student(s) added to the Students sheet, {1} syllabus tab(s) made." -f $added.Count, $tabsCreated) -ForegroundColor Green
                 }
                 catch {
                                 if ($null -ne $outPackage) { Close-ExcelPackage -ExcelPackage $outPackage -NoSave }
@@ -957,6 +993,7 @@ function Add-MasterDataStudents {
                                 TabsKept     = $tabsKept.ToArray()
                                 TabsSkipped  = $tabsSkipped.ToArray()
                                 TrackerSheet = $trackerSheet
+                                OutputMade   = $outputMade
                 }
 }
 
@@ -964,12 +1001,17 @@ function Add-MasterDataStudents {
 # OutputSchedule both or neither. A workbook open in Excel is saved and closed for the write,
 # then opened again. Unlike an absence nothing waits for Export (it can't add a student): when
 # the files can't be saved, no one is added.
+# A student from a Big Board (an entry with Facts: their entries on the boards) gets a tab with
+# their progress and its SimDebt (New-BigBoardSyllabusRows: IPs as -Instructors spells them,
+# SimDebt by -SoftWeights). An OutputSchedule made for them is taken away again if the save fails.
 # Returns {Saved; Message (why not); Result (Add-MasterDataStudents'); SyllabusRows (the blank tab)}
 function Save-NewStudents {
                 param (
                                 [string]$MasterDataPath,
                                 [string]$OutputPath,
                                 [array]$Entries = @(),
+                                [array]$Instructors = @(),
+                                $SoftWeights,
                                 [scriptblock]$LockedPrompt
                 )
 
@@ -990,7 +1032,20 @@ function Save-NewStudents {
                                 }
                                 try {
                                                 $blank = @(Get-BlankSyllabusRows -MasterDataPath $MasterDataPath)
-                                                $written = Invoke-WithFileBackup -Files $files -Action { Add-MasterDataStudents -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Entries $Entries -SyllabusRows $blank }
+                                                # Students from a Big Board: their tab with their progress (none complete: a blank tab)
+                                                $ipIndex = $null
+                                                $toAdd = @(foreach ($e in $Entries) {
+                                                                if ($null -eq $e) { continue }
+                                                                $facts = @(Get-OptionalProperty $e 'Facts' @())
+                                                                if ($facts.Count -eq 0) { $e; continue }
+                                                                if ($null -eq $ipIndex) { $ipIndex = New-PersonIndex -Items $Instructors }
+                                                                $built = New-BigBoardSyllabusRows -SyllabusRows $blank -Facts $facts -SoftWeights $SoftWeights -InstructorIndex $ipIndex
+                                                                if ($built.Complete -eq 0) { $e; continue }
+                                                                [PSCustomObject]@{ Name = $e.Name; IsCap = $e.IsCap; IsInternational = $e.IsInternational; Rows = $built.Rows; SimDebt = $built.SimDebt }
+                                                })
+                                                $backup = @($files)
+                                                if (-not [string]::IsNullOrWhiteSpace($OutputPath) -and $backup -notcontains $OutputPath) { $backup += $OutputPath }
+                                                $written = Invoke-WithFileBackup -Files $backup -Action { Add-MasterDataStudents -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Entries $toAdd -SyllabusRows $blank }
                                 }
                                 catch {
                                                 $out.Message = $_.Exception.Message

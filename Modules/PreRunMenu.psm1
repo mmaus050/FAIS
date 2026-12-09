@@ -2,8 +2,8 @@
 #             The pop-ups that run before the puck board: log hooked (unsat) and
 #             incomplete events from the previous schedule, change students' HOLD status,
 #             add a student absence (the window lives with the board: FAIS.ps1 passes it in)
-#             and add students (the same pop-ups as RUNME's Add Students; the board's button
-#             uses them too)
+#             and add students, from Big Boards or typed (the same pop-ups as RUNME's Add
+#             Students; the board's button uses them too)
 # Initialize-FaisWinForms
 # Show-PreRunMenu
 # Show-EventSelectionMenu
@@ -449,34 +449,58 @@ function Save-PreRunChanges {
 #  / ___ \ (_| | (_| |  ___) | |_| |_| | (_| |  __/ | | | |_\__ \
 # /_/   \_\__,_|\__,_| |____/ \__|\__,_|\__,_|\___|_| |_|\__|___/
 # ========================================================================================
-# The same pop-ups as RUNME's Add Students: paste the names, then CAP / International.
-# The board's Add Students button uses them too (TopMost keeps them in front of it).
+# The same pop-ups as RUNME's Add Students: upload Big Boards or paste the names, then CAP /
+# International. The board's Add Students button uses them too (TopMost keeps them in front of it).
 
-# The names box. Returns the text typed or pasted, or $null on cancel. -Text starts it filled in
-# (the names come back to fix when a line is not Last, First).
+# The names window: Upload Big Boards (one or more files: everyone on them goes in the box, written
+# Last, First) and / or type or paste names, one per line, as Last, First. Returns the text in the
+# box, or $null on cancel. -Text starts it filled in (the names come back to fix when a line is
+# not Last, First). -Upload keeps what was uploaded while the window comes back ({People; Files;
+# Folder}: Read-BigBoardStudents' People, the boards read and the folder last picked from).
+# -Students: the students FAIS has (they are left out of the box).
 function Show-AddStudentsNameDialog {
-                param ([string]$Text = '')
+                param ([string]$Text = '', $Upload, [array]$Students = @())
 
                 Initialize-FaisWinForms
+                if ($null -eq $Upload) { $Upload = [PSCustomObject]@{ People = @(); Files = @(); Folder = '' } }
 
                 $Form = New-Object System.Windows.Forms.Form
                 $Form.Text = "Add Students"
-                $Form.Size = New-Object System.Drawing.Size(520, 520)
+                $Form.Size = New-Object System.Drawing.Size(520, 540)
                 $Form.StartPosition = "CenterScreen"
                 $Form.Font = New-Object System.Drawing.Font("Segoe UI", 11)
                 $Form.MinimizeBox = $false
                 $Form.TopMost = $true
 
+                $UploadBtn = New-Object System.Windows.Forms.Button
+                $UploadBtn.Text = "Upload Big Boards..."
+                $UploadBtn.Location = New-Object System.Drawing.Point(20, 16)
+                $UploadBtn.Size = New-Object System.Drawing.Size(200, 40)
+                $UploadBtn.BackColor = [System.Drawing.Color]::LightSteelBlue
+                $Form.Controls.Add($UploadBtn)
+
+                $UploadNote = New-Object System.Windows.Forms.Label
+                $UploadNote.Location = New-Object System.Drawing.Point(232, 14)
+                $UploadNote.Size = New-Object System.Drawing.Size(250, 46)
+                $UploadNote.ForeColor = [System.Drawing.Color]::DimGray
+                $setNote = {
+                                $files = @($Upload.Files)
+                                if ($files.Count -eq 0) { $UploadNote.Text = "Pick one or more: everyone on them goes in the box below." }
+                                else { $UploadNote.Text = "Read so far: $($files.Count) Big Board(s), $(@($Upload.People).Count) people. Press again for more." }
+                }
+                & $setNote
+                $Form.Controls.Add($UploadNote)
+
                 $Label = New-Object System.Windows.Forms.Label
-                $Label.Text = "Paste student names, one per line, as Last, First"
-                $Label.Location = New-Object System.Drawing.Point(20, 16)
+                $Label.Text = "Or type or paste student names, one per line, as Last, First"
+                $Label.Location = New-Object System.Drawing.Point(20, 70)
                 $Label.AutoSize = $true
                 $Form.Controls.Add($Label)
 
                 $Hint = New-Object System.Windows.Forms.Label
-                $Hint.Text = "Example:`nByrnes, Aidan`nGunn, Christopher"
-                $Hint.Location = New-Object System.Drawing.Point(20, 44)
-                $Hint.Size = New-Object System.Drawing.Size(460, 52)
+                $Hint.Text = "Example:   Byrnes, Aidan"
+                $Hint.Location = New-Object System.Drawing.Point(20, 96)
+                $Hint.Size = New-Object System.Drawing.Size(460, 24)
                 $Hint.ForeColor = [System.Drawing.Color]::DimGray
                 $Form.Controls.Add($Hint)
 
@@ -484,15 +508,51 @@ function Show-AddStudentsNameDialog {
                 $Box.Multiline = $true
                 $Box.ScrollBars = 'Vertical'
                 $Box.AcceptsReturn = $true
-                $Box.Location = New-Object System.Drawing.Point(20, 100)
-                $Box.Size = New-Object System.Drawing.Size(460, 300)
+                $Box.Location = New-Object System.Drawing.Point(20, 124)
+                $Box.Size = New-Object System.Drawing.Size(460, 296)
                 $Box.Font = New-Object System.Drawing.Font("Consolas", 11)
                 $Box.Text = $Text
                 $Form.Controls.Add($Box)
 
+                # Upload Big Boards: everyone on the files picked goes in the box, then what was read is shown
+                $UploadBtn.Add_Click({
+                                $picker = New-Object System.Windows.Forms.OpenFileDialog
+                                $picker.Title = 'Upload Big Boards: pick one or more (Ctrl or Shift for more than one)'
+                                $picker.Filter = 'Excel workbooks (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|All files (*.*)|*.*'
+                                $picker.Multiselect = $true
+                                $picker.CheckFileExists = $true
+                                $dir = [string]$Upload.Folder
+                                if ($dir -eq '' -or -not (Test-Path -LiteralPath $dir)) { $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads' }
+                                if (Test-Path -LiteralPath $dir) { $picker.InitialDirectory = $dir }
+                                if ($picker.ShowDialog($Form) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+                                $picked = @($picker.FileNames)
+                                if ($picked.Count -eq 0) { return }
+                                $Upload.Folder = [System.IO.Path]::GetDirectoryName([string]$picked[0])
+
+                                $Form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+                                try {
+                                                $read = Read-BigBoardStudents -Paths $picked -Students $Students -Known @($Upload.People)
+                                }
+                                catch {
+                                                $Form.Cursor = [System.Windows.Forms.Cursors]::Default
+                                                [void][System.Windows.Forms.MessageBox]::Show($Form, "The Big Boards could not be read: $($_.Exception.Message)", "Upload Big Boards",
+                                                                [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                                                return
+                                }
+                                $Form.Cursor = [System.Windows.Forms.Cursors]::Default
+                                $Upload.People = @($read.People)
+                                $Upload.Files = @(@($Upload.Files) + @($read.Boards | Where-Object { [string]$_.Error -eq '' } | ForEach-Object { [string]$_.Path }) | Select-Object -Unique)
+                                $lines = Add-BigBoardNameLines -Text $Box.Text -People @($read.Found)
+                                $Box.Text = $lines.Text
+                                & $setNote
+                                $icon = if (@($read.Boards | Where-Object { [string]$_.Error -ne '' }).Count -gt 0) { [System.Windows.Forms.MessageBoxIcon]::Warning } else { [System.Windows.Forms.MessageBoxIcon]::Information }
+                                [void][System.Windows.Forms.MessageBox]::Show($Form, (Format-BigBoardUpload -Read $read -Added @($lines.Added)), "Upload Big Boards",
+                                                [System.Windows.Forms.MessageBoxButtons]::OK, $icon)
+                })
+
                 $AddBtn = New-Object System.Windows.Forms.Button
                 $AddBtn.Text = "Next"
-                $AddBtn.Location = New-Object System.Drawing.Point(20, 420)
+                $AddBtn.Location = New-Object System.Drawing.Point(20, 440)
                 $AddBtn.Size = New-Object System.Drawing.Size(160, 40)
                 $AddBtn.BackColor = [System.Drawing.Color]::LightGreen
                 $AddBtn.Add_Click({ $Form.Tag = $Box.Text; $Form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $Form.Close() })
@@ -500,7 +560,7 @@ function Show-AddStudentsNameDialog {
 
                 $CancelBtn = New-Object System.Windows.Forms.Button
                 $CancelBtn.Text = "Cancel"
-                $CancelBtn.Location = New-Object System.Drawing.Point(320, 420)
+                $CancelBtn.Location = New-Object System.Drawing.Point(320, 440)
                 $CancelBtn.Size = New-Object System.Drawing.Size(160, 40)
                 $CancelBtn.Add_Click({ $Form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $Form.Close() })
                 $Form.Controls.Add($CancelBtn)
@@ -610,17 +670,19 @@ function Show-CapInternationalPicker {
                 return $Form.Tag
 }
 
-# The Add Students pop-ups, one after another: the names (checked against -Students, the students
-# FAIS has), what was left out and why, a name that looks like a student already there, then
-# CAP / International. Returns the entries to add ({Name; IsCap; IsInternational}), or $null
-# when cancelled.
+# The Add Students pop-ups, one after another: the names (uploaded from Big Boards and / or typed,
+# checked against -Students, the students FAIS has), what was left out and why, a name that looks
+# like a student already there or, from a Big Board, could be one, then CAP / International.
+# Returns the entries to add ({Name; IsCap; IsInternational; Facts (their Big Board entries:
+# Add-BigBoardFacts; none for a typed name)}), or $null when cancelled.
 function Show-AddStudentsDialogs {
                 param ([array]$Students = @())
 
                 Initialize-FaisWinForms
                 $text = ''
+                $upload = [PSCustomObject]@{ People = @(); Files = @(); Folder = '' }
                 while ($true) {
-                                $text = Show-AddStudentsNameDialog -Text $text
+                                $text = Show-AddStudentsNameDialog -Text $text -Upload $upload -Students $Students
                                 if ($null -eq $text) { return $null }
                                 $parsed = ConvertFrom-NewStudentText -Text $text -Students $Students
                                 $notes = New-Object System.Collections.Generic.List[string]
@@ -628,7 +690,7 @@ function Show-AddStudentsDialogs {
                                 if (@($parsed.Existing).Count -gt 0) { $notes.Add("Already students, so left out: $(@($parsed.Existing) -join '; ')") }
                                 $newCount = @($parsed.Names).Count
                                 if ($newCount -eq 0) {
-                                                $msg = 'Paste at least one new name as Last, First.'
+                                                $msg = 'Upload a Big Board or paste at least one new name as Last, First.'
                                                 if ($notes.Count -gt 0) { $msg = ($notes.ToArray() -join "`n") + "`n`n" + $msg }
                                                 [void][System.Windows.Forms.MessageBox]::Show($msg, "No new names", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
                                                 continue
@@ -644,11 +706,22 @@ function Show-AddStudentsDialogs {
                 # A name that could be a student FAIS has, spelled another way
                 $names = New-Object System.Collections.Generic.List[string]
                 foreach ($n in $parsed.Names) { $names.Add([string]$n) }
+                $asked = @{}
                 foreach ($sim in $parsed.Similar) {
+                                $asked[[string]$sim.Name] = $true
                                 $answer = [System.Windows.Forms.MessageBox]::Show("$($sim.Name) looks like $($sim.Student), who is already a student.`n`nYes: add $($sim.Name) as a new student.`nNo: leave $($sim.Name) out.", "Already a student?",
                                                 [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
                                 if ($answer -eq [System.Windows.Forms.DialogResult]::Cancel) { return $null }
                                 if ($answer -eq [System.Windows.Forms.DialogResult]::No) { [void]$names.Remove([string]$sim.Name) }
+                }
+                # From a Big Board: a name that could be more than one student, or a student FAIS knows by last name only
+                foreach ($maybe in @(Get-BigBoardMaybe -Names $names.ToArray() -People @($upload.People))) {
+                                if ($asked.ContainsKey([string]$maybe.Name)) { continue }
+                                $could = @($maybe.Maybe) -join ' or '
+                                $answer = [System.Windows.Forms.MessageBox]::Show("$($maybe.Name) ($($maybe.Raw) on the Big Board) could be $could, who is already a student.`n`nYes: add $($maybe.Name) as a new student.`nNo: leave $($maybe.Name) out.", "Already a student?",
+                                                [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
+                                if ($answer -eq [System.Windows.Forms.DialogResult]::Cancel) { return $null }
+                                if ($answer -eq [System.Windows.Forms.DialogResult]::No) { [void]$names.Remove([string]$maybe.Name) }
                 }
                 if ($names.Count -eq 0) {
                                 [void][System.Windows.Forms.MessageBox]::Show("No one was added.", "Add Students", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
@@ -663,13 +736,15 @@ function Show-AddStudentsDialogs {
                                 if ($null -eq $checked) { return $null }
                                 $entries = @($checked)
                 }
-                return $entries
+                # A student from a Big Board takes their entries on it, for their tab
+                return @(Add-BigBoardFacts -Entries $entries -People @($upload.People))
 }
 
 # Add Students, after the pop-ups: saves -Entries right away (Save-NewStudents: MasterData's
-# Students sheet, their tabs and the String Tracker), MasterData and OutputSchedule both or
-# neither, then makes them as FAIS holds them so they are on the board this run. Says so when
-# the Students sheet now has more than FAIS reads at start (Get-FaisMaxStudents).
+# Students sheet, their tabs and the String Tracker; a student from a Big Board starts with their
+# progress, its IPs spelled as -Instructors has them and its SimDebt by -SoftWeights), MasterData
+# and OutputSchedule both or neither, then makes them as FAIS holds them so they are on the board
+# this run. Says so when the Students sheet now has more than FAIS reads at start (Get-FaisMaxStudents).
 # Returns {Students (the new students); Text (what happened, for a message box); Warn}
 function Add-FaisStudents {
                 param (
@@ -682,7 +757,7 @@ function Add-FaisStudents {
                 )
 
                 $out = [PSCustomObject]@{ Students = @(); Text = ''; Warn = $false }
-                $saved = Save-NewStudents -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Entries $Entries -LockedPrompt $LockedPrompt
+                $saved = Save-NewStudents -MasterDataPath $MasterDataPath -OutputPath $OutputPath -Entries $Entries -Instructors $Instructors -SoftWeights $SoftWeights -LockedPrompt $LockedPrompt
                 if (-not $saved.Saved) {
                                 $out.Text = "No one was added: $($saved.Message). MasterData and OutputSchedule are as they were; try Add Students again."
                                 $out.Warn = $true
@@ -702,9 +777,15 @@ function Add-FaisStudents {
                                                 $lines.Add('There is no OutputSchedule.xlsx yet, so Export makes their tabs.')
                                 }
                                 else {
-                                                $lines.Add("OutputSchedule: $($r.TabsCreated) blank syllabus tab(s) made.")
+                                                if ($r.OutputMade) { $lines.Add("OutputSchedule.xlsx was made for their tabs (Export adds the rest): $($r.TabsCreated) syllabus tab(s).") }
+                                                else { $lines.Add("OutputSchedule: $($r.TabsCreated) syllabus tab(s) made.") }
                                                 if (@($r.TabsKept).Count -gt 0) { $lines.Add("Tabs already there were kept, with their progress: $(@($r.TabsKept) -join '; ').") }
                                                 if (@($r.TabsSkipped).Count -gt 0) { $lines.Add("No tab (the name can't be an Excel sheet name): $(@($r.TabsSkipped) -join '; ').") }
+                                }
+                                $fromBoards = @($added | Where-Object { [int](Get-OptionalProperty $_ 'Complete' 0) -gt 0 })
+                                if ($fromBoards.Count -gt 0) {
+                                                $events = [int](($fromBoards | ForEach-Object { [int]$_.Complete } | Measure-Object -Sum).Sum)
+                                                $lines.Add("From the Big Boards: $($fromBoards.Count) tab(s) start with their progress ($events event(s) complete, with the board's IP and date), and their SimDebt is what those events add up to.")
                                 }
                                 if ($r.TrackerSheet) { $lines.Add("String Tracker: their names are on $($r.TrackerSheet).") }
                                 else { $lines.Add("String Tracker: Export adds their names.") }

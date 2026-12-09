@@ -743,6 +743,11 @@ Describe 'Add Students: the Students sheet, the tabs and the String Tracker' -Sk
                                                 $ws.Cells[5, 2].Value = 'Brown, Bea'
                                                 Close-ExcelPackage -ExcelPackage $pkg
                                 }
+                                # A Big Board entry (Read-BigBoardStudents' Facts): the event flown, with its date and IP
+                                function New-TBoardFact {
+                                                param ([string]$Mission, [string]$At, [string]$IP = '')
+                                                return [PSCustomObject]@{ Student = 'Fay Fox'; Mission = $Mission; Complete = $true; Explicit = $true; Status = ''; Instructor = $IP; ETD = [datetime]$At }
+                                }
                                 $script:AddRows = @((New-TStudentRow -Name 'Adams, Al' -Key 1), (New-TStudentRow -Name 'Brown, Bea' -Key 7))
                                 $script:AddMD = Join-Path $TestDrive 'Add-MD.xlsx'
                                 $script:AddOut = Join-Path $TestDrive 'Add-Out.xlsx'
@@ -909,5 +914,89 @@ Describe 'Add Students: the Students sheet, the tabs and the String Tracker' -Sk
                                 @($none.Students).Count | Should -Be 0
                                 $none.Warn | Should -BeTrue
                                 $none.Text | Should -BeLike 'No one was added: MasterData.xlsx was not found*'
+                }
+
+                It 'a student from a Big Board gets a tab with their progress, and the SimDebt it adds up to' {
+                                $md = Join-Path $TestDrive 'Add-Board-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-Board-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                New-TOutput -Path $out
+                                $built = New-BigBoardSyllabusRows -SyllabusRows $script:Blank -Instructors (New-TestInstructors) -SoftWeights $script:W `
+                                                -Facts @((New-TBoardFact 'FI3101' '2026-02-20 08:00' 'Jones, Bob'), (New-TBoardFact 'FT5001' '2026-02-23 09:30' 'Ann Lee'))
+                                $fox = [PSCustomObject]@{ Name = 'Fox, Fay'; IsCap = $false; IsInternational = $false; Rows = $built.Rows; SimDebt = $built.SimDebt }
+                                $r = Add-MasterDataStudents -MasterDataPath $md -OutputPath $out -Entries @($fox, (New-TEntry 'Gray, Gil')) -SyllabusRows $script:Blank 6>$null
+                                $r.TabsCreated | Should -Be 2
+                                $r.OutputMade | Should -BeFalse
+                                @($r.Added | ForEach-Object { "$($_.Name)|$($_.Complete)|$($_.SimDebt)" }) | Should -Be @('Fox, Fay|2|0.5', 'Gray, Gil|0|0')
+                                $tab = @(Import-Excel -Path $out -WorksheetName 'Fox, Fay')
+                                $tab.Count | Should -Be 10
+                                @($tab | Where-Object { ConvertTo-FaisBool $_.IsComplete } | ForEach-Object { "$($_.Mission)|$($_.Instructor)|$($_.ETD)" }) | Should -Be @(
+                                                'FI3101|Jones, Bob|2026-02-20 08:00:00', 'FT5001|Lee, Ann|2026-02-23 09:30:00')
+                                @(Import-Excel -Path $out -WorksheetName 'Gray, Gil' | Where-Object { ConvertTo-FaisBool $_.IsComplete }).Count | Should -Be 0
+                                $rows = @(Import-Excel -Path $md -WorksheetName 'Students')
+                                ($rows | Where-Object { $_.SPName -eq 'Fox, Fay' }).SimDebt | Should -Be 0.5
+                                ($rows | Where-Object { $_.SPName -eq 'Gray, Gil' }).SimDebt | Should -Be 0
+                }
+
+                It 'with no OutputSchedule yet, makes it for a Big Board student''s progress, with a tab for each new student' {
+                                $md = Join-Path $TestDrive 'Add-Made-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-Made-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                $built = New-BigBoardSyllabusRows -SyllabusRows $script:Blank -Facts @(New-TBoardFact 'FT5001' '2026-02-23 09:30' 'Jones, Bob') -SoftWeights $script:W
+                                $fox = [PSCustomObject]@{ Name = 'Fox, Fay'; IsCap = $true; IsInternational = $false; Rows = $built.Rows; SimDebt = $built.SimDebt }
+                                $r = Add-MasterDataStudents -MasterDataPath $md -OutputPath $out -Entries @($fox, (New-TEntry 'Gray, Gil')) -SyllabusRows $script:Blank 6>$null
+                                $r.OutputMade | Should -BeTrue
+                                $r.TabsCreated | Should -Be 2
+                                Test-Path -LiteralPath $out | Should -BeTrue
+                                @(Import-Excel -Path $out -WorksheetName 'Fox, Fay' | Where-Object { ConvertTo-FaisBool $_.IsComplete } | ForEach-Object { $_.Mission }) | Should -Be @('FT5001')
+                                @(Import-Excel -Path $out -WorksheetName 'Gray, Gil').Count | Should -Be 10
+                                $r.TrackerSheet | Should -BeExactly '' -Because 'neither workbook has a String Tracker yet: Export makes it'
+                                (@(Import-Excel -Path $md -WorksheetName 'Students') | Where-Object { $_.SPName -eq 'Fox, Fay' }).SimDebt | Should -Be 1
+                }
+
+                It 'Save-NewStudents starts a student from a Big Board with their progress, and Read-NewStudents makes them as IngestData reads them' {
+                                $md = Join-Path $TestDrive 'Add-SaveBoard-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-SaveBoard-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                New-TOutput -Path $out
+                                $facts = @((New-TBoardFact 'FI3101' '2026-02-20 08:00' 'JONES, BOB [Maj]'), (New-TBoardFact 'FE3102' '2026-02-21 08:00'), (New-TBoardFact 'BA101' '2026-01-05 07:00' 'Instructor, Ivy'))
+                                $entries = @(
+                                                [PSCustomObject]@{ Name = 'Fox, Fay'; IsCap = $false; IsInternational = $true; Facts = $facts }
+                                                [PSCustomObject]@{ Name = 'Gray, Gil'; IsCap = $false; IsInternational = $false; Facts = @() }
+                                )
+                                $saved = Save-NewStudents -MasterDataPath $md -OutputPath $out -Entries $entries -Instructors (New-TestInstructors) -SoftWeights $script:W 6>$null
+                                $saved.Saved | Should -BeTrue
+                                @($saved.Result.Added | ForEach-Object { "$($_.Name)|$($_.Complete)|$($_.SimDebt)" }) | Should -Be @('Fox, Fay|2|-1', 'Gray, Gil|0|0')
+                                @(Import-Excel -Path $out -WorksheetName 'Fox, Fay' | Where-Object { ConvertTo-FaisBool $_.IsComplete } | ForEach-Object { "$($_.Mission)|$($_.Instructor)" }) | Should -Be @('FI3101|Jones, Bob', 'FE3102|')
+                                $fox = @(Import-Excel -Path $md -WorksheetName 'Students') | Where-Object { $_.SPName -eq 'Fox, Fay' }
+                                $fox.SimDebt | Should -Be -1
+                                ConvertTo-FaisBool $fox.IsInternational | Should -BeTrue
+
+                                $ing = IngestData -excelInputPath $md -excelOutputPath $out 3>$null 6>$null
+                                $made = @(Read-NewStudents -Added @($saved.Result.Added) -OutputPath $out -SyllabusRows @($saved.SyllabusRows) -Instructors @($ing.Instructors) -SoftWeights $ing.SoftWeights)
+                                $made.Count | Should -Be 2
+                                foreach ($m in $made) {
+                                                $read = $ing.Students | Where-Object { $_.Name -eq $m.Name } | Select-Object -First 1
+                                                $read | Should -Not -BeNullOrEmpty
+                                                $m.SimDebt | Should -Be $read.SimDebt
+                                                $m.DiscontinuityScore | Should -Be $read.DiscontinuityScore
+                                                @($m.Syllabus | Where-Object { $_.IsComplete } | ForEach-Object { $_.Mission }) | Should -Be @($read.Syllabus | Where-Object { $_.IsComplete } | ForEach-Object { $_.Mission })
+                                }
+                                @($made[0].Syllabus | Where-Object { $_.IsComplete } | ForEach-Object { $_.Mission }) | Should -Be @('FI3101', 'FE3102')
+                }
+
+                It 'Add-FaisStudents says when it made OutputSchedule, and how many tabs start with Big Board progress' {
+                                $md = Join-Path $TestDrive 'Add-Text-MD.xlsx'
+                                $out = Join-Path $TestDrive 'Add-Text-Out.xlsx'
+                                New-TMasterData -Path $md -Students $script:AddRows
+                                $facts = @((New-TBoardFact 'FI3101' '2026-02-20 08:00'), (New-TBoardFact 'FT5001' '2026-02-23 09:30' 'Jones, Bob'))
+                                $done = Add-FaisStudents -Entries @([PSCustomObject]@{ Name = 'Fox, Fay'; IsCap = $false; IsInternational = $false; Facts = $facts }) `
+                                                -MasterDataPath $md -OutputPath $out -Instructors (New-TestInstructors) -SoftWeights $script:W 6>$null
+                                $done.Warn | Should -BeFalse
+                                $done.Text | Should -BeLike '*OutputSchedule.xlsx was made for their tabs (Export adds the rest): 1 syllabus tab(s).*'
+                                $done.Text | Should -BeLike '*From the Big Boards: 1 tab(s) start with their progress (2 event(s) complete*'
+                                @($done.Students).Count | Should -Be 1
+                                @($done.Students[0].Syllabus | Where-Object { $_.IsComplete } | ForEach-Object { $_.Mission }) | Should -Be @('FI3101', 'FT5001')
+                                $done.Students[0].SimDebt | Should -Be 0.5
                 }
 }
