@@ -2,13 +2,17 @@
 #             "Update Syllabi": reads a training file (the day's flying schedule or the Big
 #             Board), works out which one it is, and brings each FAIS student's syllabus in
 #             line with it: on the board, on their OutputSchedule tab and in their SimDebt
-#             and DiscontinuityScore
+#             and DiscontinuityScore. Add Students reads Big Boards the same way (Upload Big
+#             Boards): everyone on them, as new students who start with their progress
 # Read-TrainingFile / Get-SheetBlock / ConvertTo-TrainingEtd
 # Find-DailyScheduleHeadings / Read-DailyScheduleSheet / Find-BigBoardHeadings / Read-BigBoardSheet / Get-BigBoardInstructor
 # ConvertTo-NameWords / ConvertTo-PersonName / Get-GivenNameMatch / Get-PersonNameMatch
 # New-PersonIndex / Find-PersonMatch / Resolve-TrainingStudents / Resolve-TrainingInstructor
 # Get-SyllabusUpdatePlan / Get-SyllabusTargetResult / New-SyllabusChange
 # Update-SyllabusTabTargets / Invoke-SyllabusUpdate / Save-SyllabusUpdate / Format-SyllabusUpdateSummary
+# ConvertTo-LastFirstName / Read-BigBoardStudents / Resolve-BigBoardPeople / Get-BigBoardMaybe
+# Add-BigBoardFacts / Add-BigBoardNameLines / Format-BigBoardUpload / New-BigBoardSyllabusRows
+#   (Add Students: Upload Big Boards)
 #
 # The rules:
 #  - Flying schedule (its Flying and Sims tabs): a student's line with a Line Status of CM or
@@ -987,4 +991,360 @@ function Format-SyllabusUpdateSummary {
                                 foreach ($a in $alone) { $lines.Add("  $a") }
                 }
                 return ($lines.ToArray() -join "`n")
+}
+
+
+# =================================================================================
+#  ADD STUDENTS FROM BIG BOARDS
+#  Add Students can take its students from one or more Big Boards (Upload Big Boards): everyone
+#  on them is read the way Update Syllabi reads a board, written Last, First, and checked
+#  against the students FAIS has. Each new student's tab then starts with their progress on
+#  the boards.
+# =================================================================================
+
+# Words kept after the first names when a name is written Last, First ('Quill, Cy Jr.'); the
+# other NameDropWords (ranks and titles) are left out of it
+$script:NameSuffixWords = @('jr', 'sr', 'ii', 'iii', 'iv')
+# Little words that belong to the last name after them ('Ana De La Cruz' is 'De La Cruz, Ana')
+$script:NameParticles = @('da', 'de', 'del', 'della', 'der', 'di', 'du', 'la', 'le', 'van', 'von', 'st')
+
+# A name as Last, First, the way Add Students wants a new student's name:
+#   'Casey B. Quill'          -> 'Quill, Casey B.'     (the Big Board's First Last)
+#   '2d Lt Ana M. Vega Ortiz' -> 'Vega Ortiz, Ana M.'  (every word after the last middle initial)
+#   'Ana De La Cruz'          -> 'De La Cruz, Ana'
+#   'Capt Cy Quill Jr.'       -> 'Quill, Cy Jr.'
+#   'QUILL, CASEY [2d Lt]'    -> 'Quill, Casey'        (all capitals: each word capitalized)
+#   'Quill'                   -> 'Quill'               (one word: there is no first name to give)
+# With no comma the last name is the last word, or every word after the last middle initial
+# (a first word is never an initial's last name), with a little word (de, van, ...) before it.
+# Ranks, titles and tags in [ ] or ( ) are left out. A name too long for an Excel sheet name
+# (31 characters) is shortened: its middle names to initials, then just the first name.
+# Returns '' for no name.
+function ConvertTo-LastFirstName {
+                param ([string]$Name)
+
+                $text = ([string]$Name -replace '\[[^\]]*\]', ' ') -replace '\([^\)]*\)', ' '
+                $text = ($text -replace '[\s\xA0]+', ' ').Trim().Trim(',').Trim()
+                if ($text -eq '') { return '' }
+                # All capitals: each word capitalized (not a word with a digit in it, like SP1)
+                $caps = ($text -cnotmatch '\p{Ll}')
+                $textInfo = [System.Globalization.CultureInfo]::InvariantCulture.TextInfo
+
+                # The words of part of a name, ranks and titles left out; suffixes go to -SuffixList
+                $wordsOf = {
+                                param ([string]$Part, $SuffixList)
+                                foreach ($w in @($Part -split '[\s,]+')) {
+                                                if ($w -eq '') { continue }
+                                                $plain = ($w.ToLowerInvariant() -replace "['.]", '')
+                                                if ($plain -eq '') { continue }
+                                                if ($caps -and $w -notmatch '\d') { $w = $textInfo.ToTitleCase($w.ToLowerInvariant()) }
+                                                if ($script:NameSuffixWords -contains $plain) { $SuffixList.Add($w); continue }
+                                                if ($script:NameDropWords -contains $plain) { continue }
+                                                $w
+                                }
+                }
+                $isInitial = { param ([string]$Word) (($Word -replace "['.]", '').Length -eq 1) }
+
+                $suffixes = New-Object System.Collections.Generic.List[string]
+                $comma = $text.IndexOf(',')
+                if ($comma -ge 0) {
+                                $last = @(& $wordsOf $text.Substring(0, $comma) $suffixes)
+                                $given = @(& $wordsOf $text.Substring($comma + 1) $suffixes)
+                }
+                else {
+                                $words = @(& $wordsOf $text $suffixes)
+                                $n = $words.Count
+                                if ($n -lt 2) { return ((@($words) + @($suffixes)) -join ' ').Trim() }
+                                $start = $n - 1
+                                for ($i = $n - 2; $i -ge 1; $i--) {
+                                                if (& $isInitial $words[$i]) { $start = $i + 1; break }
+                                }
+                                while ($start -gt 1 -and $script:NameParticles -contains ($words[$start - 1].ToLowerInvariant() -replace "['.]", '')) { $start-- }
+                                $last = @($words[$start..($n - 1)])
+                                $given = @($words[0..($start - 1)])
+                }
+                if ($last.Count -eq 0) { return ((@($given) + @($suffixes)) -join ' ').Trim() }
+                $lastText = $last -join ' '
+                if ($given.Count -eq 0) { return (@($lastText) + @($suffixes)) -join ' ' }
+
+                $full = "$lastText, $((@($given) + @($suffixes)) -join ' ')"
+                if ($full.Length -le 31 -or $given.Count -lt 2) { return $full }
+                $initials = @(foreach ($w in @($given | Select-Object -Skip 1)) { if (& $isInitial $w) { $w } else { $w.Substring(0, 1).ToUpperInvariant() + '.' } })
+                $short = "$lastText, $((@($given[0]) + $initials + @($suffixes)) -join ' ')"
+                if ($short.Length -le 31) { return $short }
+                return "$lastText, $($given[0])"
+}
+
+# Upload Big Boards: everyone on one or more Big Boards, each once. Each file is read the way
+# Update Syllabi reads it (Read-TrainingFile). A file that can't be read, or is not a Big Board
+# (a flying schedule lists the whole wing, so it never adds students), adds no one and says why.
+# A person on two boards is one person: the same name, or one whose first names agree with
+# theirs ('Casey Quill' and 'Casey B. Quill': Get-PersonNameMatch's Exact or Given); the name
+# read first is kept.
+#   -Known: People from an earlier call (boards uploaded before): kept, and added to.
+#   -Students: the students FAIS has (see Resolve-BigBoardPeople).
+# Returns {Boards (this call's files: {Path; File; Title; Count (people on it); Error});
+#          People (everyone so far); Found (the people on this call's boards)}. Each person: {Id;
+#          Name (Last, First: ConvertTo-LastFirstName); Raw (their name on the board); Facts
+#          (their entries on every board, as Read-TrainingFile has them); Boards (the files);
+#          Student; Maybe}
+function Read-BigBoardStudents {
+                param ([string[]]$Paths = @(), [array]$Students = @(), [array]$Known = @())
+
+                $everyone = New-Object System.Collections.Generic.List[object]
+                # Last name -> the people with it, to find a person again
+                $byLast = @{}
+                $lastOf = {
+                                param ([string]$Text)
+                                $readings = @((ConvertTo-PersonName $Text).Readings)
+                                if ($readings.Count -eq 0) { return '' }
+                                return [string]$readings[0].Last
+                }
+                foreach ($p in $Known) {
+                                if ($null -eq $p) { continue }
+                                $everyone.Add($p)
+                                $last = & $lastOf ([string]$p.Name)
+                                if (-not $byLast.ContainsKey($last)) { $byLast[$last] = New-Object System.Collections.Generic.List[object] }
+                                $byLast[$last].Add($p)
+                }
+
+                $boards = New-Object System.Collections.Generic.List[object]
+                $onCall = @{}
+                foreach ($path in $Paths) {
+                                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                                $fileName = [System.IO.Path]::GetFileName($path)
+                                $read = Read-TrainingFile -Path $path
+                                $err = [string]$read.Error
+                                if ($err -like '*is not a flying schedule*') { $err = "$fileName is not a Big Board (a Student Name column followed by the events), so no one was added from it." }
+                                elseif ($err -eq '' -and $read.Kind -ne 'BigBoard') { $err = "$fileName is a flying schedule, not a Big Board: it lists the whole wing, so no one was added from it." }
+                                if ($err -ne '') {
+                                                $boards.Add([PSCustomObject]@{ Path = $path; File = $fileName; Title = ''; Count = 0; Error = $err })
+                                                continue
+                                }
+
+                                # The board's entries by the name as the board has it
+                                $factsOf = @{}
+                                foreach ($f in @($read.Facts)) {
+                                                $who = ([string]$f.Student).Trim()
+                                                if (-not $factsOf.ContainsKey($who)) { $factsOf[$who] = New-Object System.Collections.Generic.List[object] }
+                                                $factsOf[$who].Add($f)
+                                }
+                                $seen = @{}
+                                $onBoard = @{}
+                                foreach ($rawName in @($read.People)) {
+                                                $raw = ([string]$rawName).Trim()
+                                                if ($raw -eq '' -or $seen.ContainsKey($raw)) { continue }
+                                                $seen[$raw] = $true
+                                                $name = ConvertTo-LastFirstName $raw
+                                                if ($name -eq '') { continue }
+                                                $parsed = ConvertTo-PersonName $name
+                                                $last = & $lastOf $name
+
+                                                $person = $null
+                                                if ($byLast.ContainsKey($last)) {
+                                                                $same = @(foreach ($other in $byLast[$last]) {
+                                                                                $m = Get-PersonNameMatch -Known (ConvertTo-PersonName ([string]$other.Name)) -Other $parsed
+                                                                                if ($null -ne $m -and ($m.Kind -eq 'Exact' -or $m.Kind -eq 'Given')) { $other }
+                                                                })
+                                                                if ($same.Count -eq 1) { $person = $same[0] }
+                                                }
+                                                if ($null -eq $person) {
+                                                                $person = [PSCustomObject]@{ Id = $everyone.Count; Name = $name; Raw = $raw; Facts = @(); Boards = @(); Student = $null; Maybe = @() }
+                                                                $everyone.Add($person)
+                                                                if (-not $byLast.ContainsKey($last)) { $byLast[$last] = New-Object System.Collections.Generic.List[object] }
+                                                                $byLast[$last].Add($person)
+                                                }
+                                                if ($factsOf.ContainsKey($raw)) { $person.Facts = @($person.Facts) + $factsOf[$raw].ToArray() }
+                                                if (@($person.Boards) -notcontains $fileName) { $person.Boards = @($person.Boards) + @($fileName) }
+                                                $onBoard[[string]$person.Id] = $true
+                                                $onCall[[string]$person.Id] = $true
+                                }
+                                $boards.Add([PSCustomObject]@{ Path = $path; File = $fileName; Title = [string]$read.Label; Count = $onBoard.Count; Error = '' })
+                }
+
+                $people = @(Resolve-BigBoardPeople -People $everyone.ToArray() -Students $Students)
+                $found = @($people | Where-Object { $onCall.ContainsKey([string]$_.Id) })
+                return [PSCustomObject]@{ Boards = $boards.ToArray(); People = $people; Found = $found }
+}
+
+# Which people on the Big Boards (-People: {Raw; Student; Maybe}) are students FAIS already has,
+# matched the way Update Syllabi matches the board's names (Resolve-TrainingStudents): Student is
+# the FAIS student a person is, else $null. Maybe lists the FAIS students a person could be when
+# it can't be told: a student FAIS knows by last name only, when two people on the boards have
+# that last name, or a name that fits more than one student. Sets both on each person and
+# returns -People.
+function Resolve-BigBoardPeople {
+                param ([array]$People = @(), [array]$Students = @())
+
+                $list = @($People | Where-Object { $null -ne $_ })
+                foreach ($p in $list) { $p.Student = $null; $p.Maybe = @() }
+                $have = @($Students | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.Name) })
+                if ($list.Count -eq 0 -or $have.Count -eq 0) { return $list }
+
+                $match = Resolve-TrainingStudents -Names @($list | ForEach-Object { [string]$_.Raw }) -Students $have
+                $unknown = @{}
+                foreach ($u in @($match.Unknown)) { $unknown[[string]$u] = $true }
+                $index = $null
+                foreach ($p in $list) {
+                                $raw = [string]$p.Raw
+                                if ($match.Map.ContainsKey($raw)) { $p.Student = $match.Map[$raw]; continue }
+                                if ($unknown.ContainsKey($raw)) { continue }
+                                if ($null -eq $index) { $index = New-PersonIndex -Items $have }
+                                $p.Maybe = @((Find-PersonMatch -Person (ConvertTo-PersonName $raw) -Index $index).Hits | ForEach-Object { ([string]$_.Name).Trim() })
+                }
+                return $list
+}
+
+# The names that could be students FAIS already has (a Maybe), for Add Students to ask about:
+# {Name; Raw; Maybe} for each of -Names (the names to add) that is a person on the boards
+# (-People) with a Maybe. A name changed in the box is not asked about.
+function Get-BigBoardMaybe {
+                param ([string[]]$Names = @(), [array]$People = @())
+
+                $byName = @{}
+                foreach ($p in $People) {
+                                if ($null -ne $p -and @($p.Maybe).Count -gt 0) { $byName[([string]$p.Name).Trim()] = $p }
+                }
+                $maybes = foreach ($n in $Names) {
+                                $p = $byName[([string]$n).Trim()]
+                                if ($null -ne $p) { [PSCustomObject]@{ Name = ([string]$n).Trim(); Raw = [string]$p.Raw; Maybe = @($p.Maybe) } }
+                }
+                return @($maybes)
+}
+
+# The new students, each with their Big Board entries: a copy of each of -Entries ({Name; IsCap;
+# IsInternational}) with Facts from the person on the boards (-People: Read-BigBoardStudents'
+# People) it is: the one with its name (capital letters aside), else, for a name changed in the
+# box, the one person it still matches with first names agreeing (Exact or Given). Anyone else
+# (a typed name) gets no Facts: a blank tab, as before.
+function Add-BigBoardFacts {
+                param ([array]$Entries = @(), [array]$People = @())
+
+                $known = @($People | Where-Object { $null -ne $_ })
+                $byName = @{}
+                foreach ($p in $known) { $byName[([string]$p.Name).Trim()] = $p }
+                $index = $null
+                $withFacts = foreach ($e in $Entries) {
+                                if ($null -eq $e) { continue }
+                                $name = ([string]$e.Name).Trim()
+                                $person = $byName[$name]
+                                if ($null -eq $person -and $known.Count -gt 0) {
+                                                if ($null -eq $index) { $index = New-PersonIndex -Items $known }
+                                                $found = Find-PersonMatch -Person (ConvertTo-PersonName $name) -Index $index
+                                                if (@($found.Hits).Count -eq 1 -and ($found.Kind -eq 'Exact' -or $found.Kind -eq 'Given')) { $person = $found.Hits[0] }
+                                }
+                                $facts = @()
+                                if ($null -ne $person) { $facts = @($person.Facts) }
+                                [PSCustomObject]@{ Name = $name; IsCap = [bool](ConvertTo-FaisBool $e.IsCap); IsInternational = [bool](ConvertTo-FaisBool $e.IsInternational); Facts = $facts }
+                }
+                return @($withFacts)
+}
+
+# The names box after Upload Big Boards: -Text with each person on the boards (-People) who is not
+# a student FAIS has added on a line of their own, written Last, First, unless the box already has
+# the name (capital letters aside). Returns {Text; Added (the names added)}.
+function Add-BigBoardNameLines {
+                param ([string]$Text = '', [array]$People = @())
+
+                $lines = New-Object System.Collections.Generic.List[string]
+                $have = @{}
+                foreach ($line in @(([string]$Text -replace "`r", '') -split "`n")) {
+                                $t = $line.Trim()
+                                if ($t -eq '') { continue }
+                                $lines.Add($line.TrimEnd())
+                                $have[$t] = $true
+                }
+                $added = New-Object System.Collections.Generic.List[string]
+                foreach ($p in $People) {
+                                if ($null -eq $p -or $null -ne $p.Student) { continue }
+                                $name = ([string]$p.Name).Trim()
+                                if ($name -eq '' -or $have.ContainsKey($name)) { continue }
+                                $have[$name] = $true
+                                $lines.Add($name)
+                                $added.Add($name)
+                }
+                return [PSCustomObject]@{ Text = ($lines.ToArray() -join "`r`n"); Added = $added.ToArray() }
+}
+
+# What Upload Big Boards read, for its message: each file and how many people are on it (or why
+# it added no one), how many names went in the box, the students FAIS already has (left out), and
+# the names that could be one of them (asked about at Next).
+#   -Read: Read-BigBoardStudents' result (its Found: the people on these boards); -Added: the
+#   names put in the box
+function Format-BigBoardUpload {
+                param ($Read, [string[]]$Added = @())
+
+                $lines = New-Object System.Collections.Generic.List[string]
+                foreach ($b in @($Read.Boards)) {
+                                if ([string]$b.Error -ne '') { $lines.Add([string]$b.Error); continue }
+                                $title = if ([string]$b.Title -ne '') { " - $($b.Title)" } else { '' }
+                                $lines.Add("$($b.File): $($b.Count) student(s)$title")
+                }
+                $people = @($Read.Found | Where-Object { $null -ne $_ })
+                $have = @($people | Where-Object { $null -ne $_.Student })
+                $maybe = @($people | Where-Object { $null -eq $_.Student -and @($_.Maybe).Count -gt 0 })
+                $lines.Add('')
+                if ($Added.Count -gt 0) { $lines.Add("$($Added.Count) name(s) went in the box, written Last, First: check them, then press Next.") }
+                else { $lines.Add('No new names went in the box.') }
+                if ($have.Count -gt 0) { $lines.Add("Already students, so left out ($($have.Count)): $(@($have | ForEach-Object { ([string]$_.Student.Name).Trim() } | Sort-Object -Unique) -join '; ')") }
+                if ($maybe.Count -gt 0) { $lines.Add("Could be a student FAIS has, so you are asked at Next ($($maybe.Count)): $(@($maybe | ForEach-Object { "$($_.Name) (could be $(@($_.Maybe) -join ' or '))" }) -join '; ')") }
+                return ($lines.ToArray() -join "`n")
+}
+
+# A new student's tab with their progress on the Big Boards: a copy of -SyllabusRows (the blank
+# tab, Get-BlankSyllabusRows) where each event the boards have an entry for (-Facts, Complete) is
+# complete, with the entry's IP (as the Instructors sheet spells them, like Update Syllabi:
+# Resolve-TrainingInstructor) and its date as the ETD. An event with entries on more than one
+# board takes the latest. Events with no entry stay not complete, and Big Board events that are
+# not in the syllabus (most of its columns are academics) are left out. -SyllabusRows is not changed.
+#   -InstructorIndex: New-PersonIndex of -Instructors (to build it once for many students)
+# Returns {Rows; Complete (how many events are complete); SimDebt (what those events add up to,
+# as each moves it when it is scheduled: Get-MissionSimDebtDelta; 0 without -SoftWeights)}
+function New-BigBoardSyllabusRows {
+                param (
+                                [array]$SyllabusRows = @(),
+                                [array]$Facts = @(),
+                                [array]$Instructors = @(),
+                                $SoftWeights,
+                                [hashtable]$InstructorIndex
+                )
+
+                # The entry each event takes: the latest complete one
+                $best = @{}
+                foreach ($f in $Facts) {
+                                if ($null -eq $f -or -not $f.Complete) { continue }
+                                $key = ([string]$f.Mission).Trim().ToUpperInvariant()
+                                if ($key -eq '') { continue }
+                                $at = if ($null -ne $f.ETD) { [datetime]$f.ETD } else { [datetime]::MinValue }
+                                if ($best.ContainsKey($key) -and $best[$key].At -gt $at) { continue }
+                                $best[$key] = [PSCustomObject]@{ Fact = $f; At = $at }
+                }
+
+                if ($null -eq $InstructorIndex) { $InstructorIndex = New-PersonIndex -Items $Instructors }
+                $ipOf = @{}
+                $done = @{}
+                $rows = New-Object System.Collections.Generic.List[object]
+                $complete = 0
+                $debt = 0.0
+                foreach ($row in $SyllabusRows) {
+                                if ($null -eq $row) { continue }
+                                $copy = [ordered]@{}
+                                foreach ($prop in $row.PSObject.Properties) { $copy[$prop.Name] = $prop.Value }
+                                $mission = ([string]$row.Mission).Trim()
+                                $key = $mission.ToUpperInvariant()
+                                # Only an event's first row on the tab, as Update Syllabi does
+                                if ($key -ne '' -and $best.ContainsKey($key) -and -not $done.ContainsKey($key)) {
+                                                $done[$key] = $true
+                                                $fact = $best[$key].Fact
+                                                $rawIp = [string]$fact.Instructor
+                                                if (-not $ipOf.ContainsKey($rawIp)) { $ipOf[$rawIp] = Resolve-TrainingInstructor -Name $rawIp -Index $InstructorIndex }
+                                                $copy['IsComplete'] = $true
+                                                $copy['Instructor'] = $ipOf[$rawIp]
+                                                $copy['ETD'] = $(if ($null -ne $fact.ETD) { ([datetime]$fact.ETD).ToString('yyyy-MM-dd HH:mm:ss') } else { '' })
+                                                $complete++
+                                                $debt += [double](Get-MissionSimDebtDelta -MissionName $mission -SoftWeights $SoftWeights)
+                                }
+                                $rows.Add([PSCustomObject]$copy)
+                }
+                return [PSCustomObject]@{ Rows = $rows.ToArray(); Complete = $complete; SimDebt = [math]::Round($debt, 4) }
 }

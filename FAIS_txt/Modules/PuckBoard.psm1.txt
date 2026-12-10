@@ -3888,10 +3888,10 @@ function Invoke-PBAbsenceRemoveClick {
 
 # =================================================================================
 #  ADD STUDENTS
-#  Students new to the pipeline: the same pop-ups as the pre-run menu's (and RUNME's),
-#  from PreRunMenu.psm1. They are saved to MasterData's Students sheet, with a blank tab in
-#  OutputSchedule, right away, and join the board's students now: the student list, the
-#  checks and the scheduler have them.
+#  Students new to the pipeline, from Big Boards or typed: the same pop-ups as the pre-run
+#  menu's (and RUNME's), from PreRunMenu.psm1. They are saved to MasterData's Students sheet,
+#  with a tab in OutputSchedule (blank, or with their Big Board progress), right away, and join
+#  the board's students now: the student list, the checks and the scheduler have them.
 # =================================================================================
 
 # The "Add Students" button
@@ -4303,11 +4303,14 @@ ADD STUDENT ABSENCE
   are already hardcoded on turns red), and the line is saved to MasterData right away.
 
 ADD STUDENTS
-  For students new to the pipeline: paste their names, one per line, as Last, First, then
-  say who is CAP or International. A name FAIS already has is left out, and one that looks
-  like a student already there is asked about first. They go on MasterData's Students sheet
-  (Priority 1, nothing hooked, no HOLD) and the String Tracker, each with a blank syllabus
-  tab in OutputSchedule, straight away, and are in the student list now.
+  For students new to the pipeline: press Upload Big Boards and pick one or more Big Boards
+  (everyone on them goes in the box, written Last, First), and / or type or paste names, one
+  per line, as Last, First. Then say who is CAP or International. A name FAIS already has is
+  left out, and one that looks like (or, from a Big Board, could be) a student already there
+  is asked about first. They go on MasterData's Students sheet (Priority 1, nothing hooked,
+  no HOLD) and the String Tracker, each with a syllabus tab in OutputSchedule, straight away,
+  and are in the student list now. A student from a Big Board starts with their progress on
+  it (each event with an entry complete, with its IP and date) and the SimDebt it adds up to.
   FAIS reads the first 200 students on the Students sheet; take students who have finished
   off it so new ones are not left out.
 "@

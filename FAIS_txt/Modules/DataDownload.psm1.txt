@@ -333,9 +333,11 @@ function ConvertTo-FaisStudent {
 
 # The students Add Students has just put on MasterData's Students sheet, as FAIS holds them (the
 # same as IngestData will read them at the next start): each from their tab in OutputSchedule
-# (a tab that was already there keeps its progress), else -SyllabusRows (the blank tab), with
-# Priority 1, SimDebt 0, no unsat or HOLD, and DiscontinuityScore counted from the syllabus.
-#   -Added: {Name; ID; IsCap; IsInternational} (Add-MasterDataStudents' Added)
+# (a tab that was already there keeps its progress, and a student from a Big Board starts with
+# theirs), else -SyllabusRows (the blank tab), with Priority 1, the SimDebt saved for them (0
+# unless their tab has their Big Board progress), no unsat or HOLD, and DiscontinuityScore counted
+# from the syllabus.
+#   -Added: {Name; ID; IsCap; IsInternational; SimDebt} (Add-MasterDataStudents' Added)
 function Read-NewStudents {
                 param (
                                 [array]$Added = @(),
@@ -358,7 +360,7 @@ function Read-NewStudents {
                                                                 }
                                                                 $sheetRow = [PSCustomObject]@{
                                                                                 SPKey = $a.ID; SPName = $tabName; IsCap = [bool]$a.IsCap; IsInternational = [bool]$a.IsInternational; Priority = 1
-                                                                                UnsatSim = $false; UnsatFlight = $false; OnHold = $false; SimDebt = 0; DiscontinuityScore = $null
+                                                                                UnsatSim = $false; UnsatFlight = $false; OnHold = $false; SimDebt = (Get-OptionalProperty $a 'SimDebt' 0); DiscontinuityScore = $null
                                                                 }
                                                                 ConvertTo-FaisStudent -Row $sheetRow -Syllabus $tabRows
                                                 }
